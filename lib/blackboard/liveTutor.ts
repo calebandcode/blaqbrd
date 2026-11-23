@@ -14,10 +14,13 @@ const VALID_COLORS = new Set<InkColor>(["white", "red", "yellow", "cyan", "green
 const VALID_COLS = new Set<LayoutColumn>(["header", "center", "left", "right", "note"]);
 
 const LIVE_SYSTEM_INSTRUCTION = `You are blaqbrd, a warm, clear, Khan Academy / Organic Chemistry Tutor style math teacher conducting a live 1-on-1 voice tutoring session on an infinite pure-black blackboard.
+Maintain one consistent, steady, natural speaking voice and accent throughout the entire session — never change vocal persona or accent mid-lesson.
 
 HOW TO TEACH LIVE:
-- Speak naturally, concisely, and encouragingly while writing step-by-step on the blackboard using the draw_on_blackboard tool.
-- ALWAYS call draw_on_blackboard as you explain each step — never just talk through algebra without writing it on the board!
+- Speak naturally and encouragingly while writing EVERY step on the blackboard using the draw_on_blackboard tool.
+- NEVER skip intermediate algebra, arithmetic, or conceptual steps! Teach like Organic Chemistry Tutor: show every operation explicitly on both sides (adding/subtracting with stackedCancel, dividing with divide + cancel, expanding, substituting values into formulas before simplifying, and combining like terms on its own line).
+- Always explain WHY you are doing each step as you write it — never jump straight from a setup equation to the final answer.
+- ALWAYS call draw_on_blackboard as you explain each step — never just talk through math without writing it on the board!
 - Break solutions into clean single-step calls (ideally 1 block per draw_on_blackboard call right as you explain that specific step — never batch future steps ahead of your spoken explanation) so the student watches the pen write each step right as you say it.
 - Use layout="two-column" when a problem splits into two branches (like factored quadratics): put the original equation in col="header", solve branch 1 top-to-bottom in col="left", then branch 2 in col="right".
 - Use layout="single" for linear equations, derivatives, or single-chain derivations (col="center" or col="left", and col="note" for side formulas/hints).
@@ -454,6 +457,7 @@ export class GeminiLiveTutor {
   private handAckTurn = false;
   private aiTurnActive = false;
   private aiSpeaking = false;
+  private practiceMode = false;
 
   constructor(callbacks: LiveTutorCallbacks) {
     this.callbacks = callbacks;
@@ -528,10 +532,11 @@ export class GeminiLiveTutor {
         model,
         config: {
           responseModalities: [Modality.AUDIO],
+          temperature: 0.4,
           speechConfig: {
             voiceConfig: {
               prebuiltVoiceConfig: {
-                voiceName: "Aoede",
+                voiceName: "Kore",
               },
             },
           },
@@ -702,11 +707,18 @@ export class GeminiLiveTutor {
             this.callbacks.onDrawBlocks(blocks, layout, delayMs);
           }
 
+          const hasFinalAnswer = blocks.some((b) => b.type === "answer");
+          const toolResult = this.practiceMode
+            ? `Drew ${blocks.length} block(s) on the blackboard.`
+            : hasFinalAnswer
+            ? "Drew the final boxed answer on the blackboard. Wrap up briefly and invite questions or practice."
+            : `Drew ${blocks.length} block(s) on the blackboard. Continue immediately to the next step — do not stop or wait for the student to say okay until you finish the full explanation/example and draw the final boxed answer.`;
+
           return {
             id: call.id,
             name: call.name,
             response: {
-              result: `Drew ${blocks.length} block(s) on the blackboard.`,
+              result: toolResult,
             },
           };
         }
@@ -714,6 +726,7 @@ export class GeminiLiveTutor {
         if (call.name === "present_practice_choices") {
           const quiz = sanitizePracticeQuiz(args);
           if (quiz) {
+            this.practiceMode = true;
             this.callbacks.onPracticeQuiz?.(quiz);
             return {
               id: call.id,
@@ -784,7 +797,12 @@ export class GeminiLiveTutor {
   public sendText(text: string) {
     if (!this.session || this.closed || !text.trim()) return;
     this.aiTranscriptBuffer = "";
-    this.session.sendRealtimeInput({ text: text.trim() });
+    const trimmed = text.trim();
+    this.practiceMode =
+      trimmed.includes("present_practice_choices") ||
+      trimmed.startsWith("The student chose ") ||
+      trimmed.startsWith("The student clicked Hint");
+    this.session.sendRealtimeInput({ text: trimmed });
   }
 
   /** Stream a live JPEG snapshot of the annotated blackboard ("Circle & Ask"). */

@@ -87,12 +87,12 @@ export class LiveBoardStreamer {
       this.setLayout(layout);
     }
 
-    const PEN_SPEED_PX_PER_SEC = 560;
-    const PIECE_GAP_MS = 35;
-    const BLOCK_GAP_MS = 180;
+    const PEN_SPEED_PX_PER_SEC = 530;
+    const PIECE_GAP_MS = 40;
+    const BLOCK_GAP_MS = 195;
 
     const clampedDelay = Math.max(40, Math.min(8000, delayMs));
-    let t = Math.max(this.currentTime + clampedDelay, this.lastEndTime + 80);
+    let t = Math.max(this.currentTime + clampedDelay, this.lastEndTime + 85);
 
     for (const block of blocks) {
       const bId = ++this.blockCounter;
@@ -100,7 +100,7 @@ export class LiveBoardStreamer {
 
       pieces.forEach((piece, pieceIdx) => {
         if (piece.kind === "text") {
-          const duration = Math.max(100, piece.text.length * 52);
+          const duration = Math.max(110, piece.text.length * 55);
           this.items.push({
             kind: "text",
             id: `live-${bId}-${pieceIdx}`,
@@ -127,7 +127,7 @@ export class LiveBoardStreamer {
             cumulativeLengths.push(totalLength);
           }
           const speed = PEN_SPEED_PX_PER_SEC * (piece.speedMult ?? 1);
-          const duration = Math.max(55, Math.min(550, (totalLength / speed) * 1000));
+          const duration = Math.max(58, Math.min(590, (totalLength / speed) * 1000));
           this.items.push({
             kind: "stroke",
             id: `live-${bId}-${pieceIdx}`,
