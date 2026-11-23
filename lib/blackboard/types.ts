@@ -100,6 +100,8 @@ export interface LessonStep {
   title: string;
   explanation: string;
   blocks: MathBlock[];
+  /** Optional ms offset into recorded Gemini Live audio for exact synced replay. */
+  audioOffsetMs?: number;
 }
 
 export interface BlackboardLesson {
@@ -109,6 +111,8 @@ export interface BlackboardLesson {
   topic: string;
   layout?: "single" | "two-column";
   steps: LessonStep[];
+  /** Optional total duration (ms) of recorded Gemini Live audio for saved replays. */
+  audioDurationMs?: number;
 }
 
 export interface StrokePoint {

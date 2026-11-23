@@ -41,6 +41,9 @@ export function compileLesson(lesson: BlackboardLesson): CompiledLesson {
   const STEP_PAUSE_MS = 620;
 
   lesson.steps.forEach((step, stepIndex) => {
+    if (typeof step.audioOffsetMs === "number") {
+      currentTime = Math.max(currentTime, step.audioOffsetMs);
+    }
     const stepStart = currentTime;
 
     step.blocks.forEach((block, blockIdx) => {
@@ -115,6 +118,6 @@ export function compileLesson(lesson: BlackboardLesson): CompiledLesson {
     lesson,
     items,
     stepTimings,
-    totalDuration: Math.max(1000, currentTime),
+    totalDuration: Math.max(1000, currentTime, lesson.audioDurationMs ?? 0),
   };
 }

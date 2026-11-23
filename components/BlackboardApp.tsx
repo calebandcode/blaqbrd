@@ -46,6 +46,20 @@ import {
   subscribeNotebooks,
   updateNotebooks,
 } from "@/lib/blackboard/notebooks";
+import {
+  SavedLesson,
+  addSavedLesson,
+  deleteSavedLesson,
+  formatSavedDate,
+  getSavedLessonsServerSnapshot,
+  getSavedLessonsSnapshot,
+  subscribeSavedLessons,
+} from "@/lib/blackboard/savedLessons";
+import {
+  LiveAudioSessionRecorder,
+  loadLessonAudio,
+  saveLessonAudio,
+} from "@/lib/blackboard/lessonAudioStore";
 
 const ExcalidrawBlackboard = dynamic(
   () => {
@@ -120,6 +134,12 @@ export default function BlackboardApp() {
     getNotebooksSnapshot,
     getNotebooksServerSnapshot
   );
+  const savedLessons = useSyncExternalStore(
+    subscribeSavedLessons,
+    getSavedLessonsSnapshot,
+    getSavedLessonsServerSnapshot
+  );
+  const [showAllRecent, setShowAllRecent] = useState(false);
   const [openNotebookId, setOpenNotebookId] = useState<string | null>(null);
   const [notebookInput, setNotebookInput] = useState("");
   const [isExtractingWorksheet, setIsExtractingWorksheet] = useState(false);
@@ -160,6 +180,73 @@ export default function BlackboardApp() {
   const lastRenderedSignatureRef = useRef("");
   const drawSnapshotTimerRef = useRef<number | null>(null);
   const lastSharedUserSignatureRef = useRef("");
+  const liveAudioRecorderRef = useRef<LiveAudioSessionRecorder | null>(null);
+  const replayAudioRef = useRef<{ audio: HTMLAudioElement; url: string } | null>(
+    null
+  );
+  const voiceEnabledRef = useRef(voiceEnabled);
+  const speedIdxRef = useRef(speedIdx);
+  const liveRecordingRef = useRef<{
+    id: string;
+    title: string;
+    problem: string;
+    layout: "single" | "two-column";
+    notebookId?: string;
+    steps: LessonStep[];
+    lastAiTranscript: string;
+    hasCustomTitle: boolean;
+  } | null>(null);
+
+  const cleanupReplayAudio = useCallback(() => {
+    const active = replayAudioRef.current;
+    replayAudioRef.current = null;
+    if (active) {
+      active.audio.pause();
+      URL.revokeObjectURL(active.url);
+    }
+  }, []);
+
+  const flushLiveRecording = useCallback(() => {
+    const rec = liveRecordingRef.current;
+    liveRecordingRef.current = null;
+    const audioRec = liveAudioRecorderRef.current;
+    liveAudioRecorderRef.current = null;
+
+    if (!rec || rec.steps.length === 0) {
+      if (audioRec) {
+        void audioRec.stop();
+      }
+      return;
+    }
+
+    const approxDurationMs = audioRec ? Math.round(audioRec.getElapsedMs()) : 0;
+    const saved: SavedLesson = {
+      id: rec.id,
+      title: rec.title,
+      problem: rec.problem,
+      topic: "Saved Live Session",
+      layout: rec.layout,
+      steps: rec.steps,
+      savedAt: Date.now(),
+      notebookId: rec.notebookId,
+      audioDurationMs: approxDurationMs > 0 ? approxDurationMs : undefined,
+    };
+    addSavedLesson(saved);
+
+    if (audioRec) {
+      void audioRec.stop().then(({ blob, durationMs }) => {
+        if (blob && blob.size > 0) {
+          void saveLessonAudio(saved.id, blob);
+          if (durationMs > 0) {
+            addSavedLesson({
+              ...saved,
+              audioDurationMs: Math.max(durationMs, 1000),
+            });
+          }
+        }
+      });
+    }
+  }, []);
 
   const isLiveActive = liveState === "connecting" || liveState === "connected";
   const isSessionActive = Boolean(lesson) || isLiveActive;
@@ -200,18 +287,27 @@ export default function BlackboardApp() {
     return () => window.clearInterval(id);
   }, [isRecording]);
 
-  // Sync speaker mute to both demo narrator & Live player
+  // Sync speaker mute to demo narrator, recorded replay audio & Live player
   useEffect(() => {
+    voiceEnabledRef.current = voiceEnabled;
     const narrator = getNarrator();
     narrator.setEnabled(voiceEnabled);
     if (!voiceEnabled) {
       runnerRef.current?.releaseGate();
     }
+    if (replayAudioRef.current) {
+      replayAudioRef.current.audio.muted = !voiceEnabled;
+    }
     liveTutorRef.current?.setSpeakerMuted(!voiceEnabled);
   }, [getNarrator, voiceEnabled]);
 
   useEffect(() => {
-    getNarrator().setRate(SPEEDS[speedIdx]);
+    speedIdxRef.current = speedIdx;
+    const rate = SPEEDS[speedIdx];
+    getNarrator().setRate(rate);
+    if (replayAudioRef.current) {
+      replayAudioRef.current.audio.playbackRate = rate;
+    }
   }, [getNarrator, speedIdx]);
 
   // Sync our compact Chalk Pill (color + thickness) directly into Excalidraw's active pen style
@@ -291,10 +387,11 @@ export default function BlackboardApp() {
     }
   }, []);
 
-  // Demo step lifecycle hooks
+  // Demo step lifecycle hooks (skipped when replaying real recorded Gemini audio)
   const handleStepStart = useCallback(
     (step: LessonStep, _stepIndex: number) => {
       void _stepIndex;
+      if (replayAudioRef.current) return;
       if (step.explanation) {
         getNarrator().speak(step.explanation);
       }
@@ -305,6 +402,7 @@ export default function BlackboardApp() {
   const shouldHoldAtStepEnd = useCallback(
     (_stepIndex: number) => {
       void _stepIndex;
+      if (replayAudioRef.current) return false;
       const narrator = getNarrator();
       if (narrator.isEnabled() && narrator.isSpeaking()) {
         narrator.waitUntilFinished().then(() => {
@@ -317,10 +415,11 @@ export default function BlackboardApp() {
     [getNarrator]
   );
 
-  // Mount LessonAnimationRunner when a demo lesson is active
+  // Mount LessonAnimationRunner when a demo or saved lesson is active
   useEffect(() => {
     strokeCacheRef.current.clear();
     lastRenderedSignatureRef.current = "";
+    cleanupReplayAudio();
 
     if (!compiled) {
       runnerRef.current?.destroy();
@@ -328,6 +427,7 @@ export default function BlackboardApp() {
       return;
     }
 
+    let cancelled = false;
     const runner = new LessonAnimationRunner(compiled, {
       onFrame: (state) => {
         pushCompiledToExcalidraw(
@@ -335,6 +435,25 @@ export default function BlackboardApp() {
           state.currentTime,
           strokeCacheRef.current
         );
+
+        // Keep recorded Gemini Aoede audio tightly locked to the replay timeline
+        const activeReplay = replayAudioRef.current;
+        if (activeReplay) {
+          const audio = activeReplay.audio;
+          const targetSec = state.currentTime / 1000;
+          if (Math.abs(audio.currentTime - targetSec) > 0.35) {
+            try {
+              audio.currentTime = targetSec;
+            } catch {
+              // ignore seek before metadata ready
+            }
+          }
+          if (state.isPlaying && audio.paused && state.currentTime < state.totalDuration - 100) {
+            void audio.play().catch(() => {});
+          } else if (!state.isPlaying && !audio.paused) {
+            audio.pause();
+          }
+        }
 
         const now = performance.now();
         if (
@@ -351,11 +470,29 @@ export default function BlackboardApp() {
       shouldHoldAtStepEnd,
     });
 
-    runner.setSpeed(SPEEDS[speedIdx]);
+    runner.setSpeed(SPEEDS[speedIdxRef.current]);
     runnerRef.current = runner;
-    runner.play();
+
+    if (compiled.lesson.audioDurationMs) {
+      void loadLessonAudio(compiled.lesson.id).then((blob) => {
+        if (cancelled) return;
+        if (blob) {
+          const url = URL.createObjectURL(blob);
+          const audio = new Audio(url);
+          audio.muted = !voiceEnabledRef.current;
+          audio.playbackRate = SPEEDS[speedIdxRef.current];
+          replayAudioRef.current = { audio, url };
+          void audio.play().catch(() => {});
+        }
+        runner.play();
+      });
+    } else {
+      runner.play();
+    }
 
     return () => {
+      cancelled = true;
+      cleanupReplayAudio();
       getNarrator().stop();
       runner.destroy();
       if (runnerRef.current === runner) {
@@ -363,7 +500,7 @@ export default function BlackboardApp() {
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [compiled, handleStepStart, pushCompiledToExcalidraw, shouldHoldAtStepEnd]);
+  }, [compiled, cleanupReplayAudio, handleStepStart, pushCompiledToExcalidraw, shouldHoldAtStepEnd]);
 
   const handleApiReady = useCallback(
     (api: ExcalidrawImperativeAPI) => {
@@ -379,7 +516,14 @@ export default function BlackboardApp() {
 
   // Start a real-time Gemini 3.8 Live voice + blackboard tutoring session
   const startLiveSession = useCallback(
-    async (initialPrompt?: string, initialImageJpeg?: string) => {
+    async (
+      initialPrompt?: string,
+      initialImageJpeg?: string,
+      meta?: { title?: string; notebookId?: string }
+    ) => {
+      // Save any previous live board before starting a fresh session
+      flushLiveRecording();
+
       // Stop any running demo lesson
       getNarrator().stop();
       runnerRef.current?.destroy();
@@ -390,6 +534,32 @@ export default function BlackboardApp() {
       liveTutorRef.current?.disconnect();
       liveStreamerRef.current?.stop();
 
+      const isInternalPractice = Boolean(
+        initialPrompt?.includes("present_practice_choices")
+      );
+      const rawTitle = meta?.title?.trim()
+        ? meta.title.trim().slice(0, 80)
+        : !isInternalPractice && initialPrompt?.trim()
+          ? initialPrompt.trim().slice(0, 80)
+          : initialImageJpeg
+            ? "Homework Photo Session"
+            : isInternalPractice
+              ? "Practice Session"
+              : "Live Math Session";
+
+      liveRecordingRef.current = {
+        id: `saved-${Date.now()}`,
+        title: rawTitle,
+        problem: rawTitle,
+        layout: "single",
+        notebookId: meta?.notebookId,
+        steps: [],
+        lastAiTranscript: "",
+        hasCustomTitle: Boolean(
+          meta?.title?.trim() || (!isInternalPractice && initialPrompt?.trim())
+        ),
+      };
+
       setErrorMsg(null);
       setHandRaised(false);
       setHandQuestion("");
@@ -398,8 +568,8 @@ export default function BlackboardApp() {
         initialImageJpeg
           ? "Connecting live tutor & reading your math photo..."
           : initialPrompt
-          ? `Connecting live tutor for "${initialPrompt}"...`
-          : "Connecting live AI math tutor..."
+            ? `Connecting live tutor for "${initialPrompt}"...`
+            : "Connecting live AI math tutor..."
       );
 
       lastRenderedSignatureRef.current = "";
@@ -429,10 +599,10 @@ export default function BlackboardApp() {
               initialImageJpeg
                 ? "Connected — reading your homework photo..."
                 : isPracticePrompt
-                ? "Connected — writing a fresh practice problem..."
-                : initialPrompt
-                ? `Connected — teaching "${initialPrompt}"`
-                : "Connected — speak any math problem to begin!"
+                  ? "Connected — writing a fresh practice problem..."
+                  : initialPrompt
+                    ? `Connected — teaching "${initialPrompt}"`
+                    : "Connected — speak any math problem to begin!"
             );
           } else if (state === "error" && err) {
             setErrorMsg(err);
@@ -443,6 +613,30 @@ export default function BlackboardApp() {
           }
         },
         onDrawBlocks: (blocks, layout, delayMs) => {
+          // Record semantic steps + exact audio timestamp so replay uses the real Gemini voice
+          const rec = liveRecordingRef.current;
+          if (rec && blocks.length > 0) {
+            if (layout && rec.steps.length === 0) {
+              rec.layout = layout;
+            }
+            const audioOffsetMs = liveAudioRecorderRef.current
+              ? Math.max(
+                  0,
+                  Math.round(
+                    liveAudioRecorderRef.current.getElapsedMs() + (delayMs ?? 0)
+                  )
+                )
+              : undefined;
+            rec.steps.push({
+              id: `step-${rec.steps.length + 1}`,
+              title: `Step ${rec.steps.length + 1}`,
+              explanation:
+                rec.lastAiTranscript || "Working through this step on the board.",
+              blocks,
+              audioOffsetMs,
+            });
+          }
+
           // Pass all user-drawn highlights/circles as obstacles so the AI never writes under them!
           const boardApi = excalidrawApiRef.current;
           if (boardApi) {
@@ -467,6 +661,33 @@ export default function BlackboardApp() {
           setPracticeQuiz(null);
           setWrongChoiceLabels([]);
           setPracticeSolved(false);
+
+          // If a multi-step board was completed before clearing for a new problem, save it first
+          const prevRec = liveRecordingRef.current;
+          if (prevRec) {
+            if (prevRec.steps.length >= 2) {
+              flushLiveRecording();
+            } else if (liveAudioRecorderRef.current) {
+              void liveAudioRecorderRef.current.stop();
+              liveAudioRecorderRef.current = null;
+            }
+            liveRecordingRef.current = {
+              id: `saved-${Date.now()}`,
+              title: prevRec.title,
+              problem: prevRec.problem,
+              layout,
+              notebookId: prevRec.notebookId,
+              steps: [],
+              lastAiTranscript: "",
+              hasCustomTitle: prevRec.hasCustomTitle,
+            };
+            if (liveTutorRef.current) {
+              const freshAudioRec = new LiveAudioSessionRecorder();
+              freshAudioRec.start(liveTutorRef.current.getAudioStream());
+              liveAudioRecorderRef.current = freshAudioRec;
+            }
+          }
+
           const boardApi = excalidrawApiRef.current;
           if (boardApi) {
             const userEls = boardApi
@@ -477,8 +698,24 @@ export default function BlackboardApp() {
           streamer.reset(layout);
         },
         onTranscript: (speaker, text) => {
+          const rec = liveRecordingRef.current;
           if (speaker === "ai" && text) {
             setLiveCaption(text);
+            if (rec) {
+              rec.lastAiTranscript = text;
+              // Attach the live explanation to the most recent drawn step
+              const lastStep = rec.steps[rec.steps.length - 1];
+              if (lastStep) {
+                lastStep.explanation = text;
+              }
+            }
+          } else if (speaker === "user" && text && rec && !rec.hasCustomTitle) {
+            const cleaned = text.trim().slice(0, 80);
+            if (cleaned.length >= 4) {
+              rec.title = cleaned;
+              rec.problem = cleaned;
+              rec.hasCustomTitle = true;
+            }
           }
         },
         onPracticeQuiz: (quiz) => {
@@ -497,9 +734,15 @@ export default function BlackboardApp() {
 
       tutor.setSpeakerMuted(!voiceEnabled);
       liveTutorRef.current = tutor;
+
+      // Quietly capture Gemini's real voice stream for authentic offline replay
+      const audioRec = new LiveAudioSessionRecorder();
+      audioRec.start(tutor.getAudioStream());
+      liveAudioRecorderRef.current = audioRec;
+
       await tutor.connect(initialPrompt, initialImageJpeg);
     },
-    [getNarrator, pushCompiledToExcalidraw, voiceEnabled]
+    [flushLiveRecording, getNarrator, pushCompiledToExcalidraw, voiceEnabled]
   );
 
   const startDemoLesson = useCallback(
@@ -531,6 +774,8 @@ export default function BlackboardApp() {
 
   // Red hang-up button: ends Live session OR Demo lesson and returns home
   const endSession = useCallback(() => {
+    flushLiveRecording();
+
     if (recorderRef.current.isRecording()) {
       recorderRef.current.stop();
       setIsRecording(false);
@@ -563,7 +808,7 @@ export default function BlackboardApp() {
     if (api) {
       api.updateScene({ elements: [] });
     }
-  }, [getNarrator]);
+  }, [flushLiveRecording, getNarrator]);
 
   const toggleRecording = useCallback(() => {
     const recorder = recorderRef.current;
@@ -792,16 +1037,18 @@ export default function BlackboardApp() {
         prev.map((nb) =>
           nb.id === notebook.id
             ? {
-                ...nb,
-                problems: nb.problems.map((p) =>
-                  p.id === problem.id ? { ...p, completed: true } : p
-                ),
-              }
+              ...nb,
+              problems: nb.problems.map((p) =>
+                p.id === problem.id ? { ...p, completed: true } : p
+              ),
+            }
             : nb
         )
       );
       void startLiveSession(
-        `From worksheet "${notebook.title}", Problem ${problem.number}: ${problem.statement}`
+        `From worksheet "${notebook.title}", Problem ${problem.number}: ${problem.statement}`,
+        undefined,
+        { title: problem.statement, notebookId: notebook.id }
       );
     },
     [startLiveSession]
@@ -810,6 +1057,14 @@ export default function BlackboardApp() {
   const openNotebook = useMemo(
     () => notebooks.find((nb) => nb.id === openNotebookId) ?? null,
     [notebooks, openNotebookId]
+  );
+
+  const openNotebookLessons = useMemo(
+    () =>
+      openNotebook
+        ? savedLessons.filter((l) => l.notebookId === openNotebook.id)
+        : [],
+    [openNotebook, savedLessons]
   );
 
   // Ask anything grounded in the currently open Worksheet Notebook
@@ -823,7 +1078,9 @@ export default function BlackboardApp() {
       .map((p) => `${p.number}. ${p.statement}`)
       .join(" | ");
     void startLiveSession(
-      `Using worksheet "${openNotebook.title}" (${summary}), answer the student's request: ${q}`
+      `Using worksheet "${openNotebook.title}" (${summary}), answer the student's request: ${q}`,
+      undefined,
+      { title: q, notebookId: openNotebook.id }
     );
   };
 
@@ -833,7 +1090,9 @@ export default function BlackboardApp() {
       .map((p) => `${p.number}. ${p.statement}`)
       .join(" | ");
     void startLiveSession(
-      `The student opened their worksheet "${openNotebook.title}" containing: ${summary}. Greet them briefly and ask which problem they'd like to work on first.`
+      `The student opened their worksheet "${openNotebook.title}" containing: ${summary}. Greet them briefly and ask which problem they'd like to work on first.`,
+      undefined,
+      { title: openNotebook.title, notebookId: openNotebook.id }
     );
   };
 
@@ -1028,11 +1287,10 @@ export default function BlackboardApp() {
                 title={`Chalk: ${c}`}
                 aria-label={`Chalk color ${c}`}
                 style={{ backgroundColor: INK_HEX[c] }}
-                className={`h-4 w-4 cursor-pointer rounded-full transition ${
-                  chalkColor === c
-                    ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#18181b]"
-                    : "opacity-70 hover:opacity-100"
-                }`}
+                className={`h-4 w-4 cursor-pointer rounded-full transition ${chalkColor === c
+                  ? "scale-110 ring-2 ring-white ring-offset-2 ring-offset-[#18181b]"
+                  : "opacity-70 hover:opacity-100"
+                  }`}
               />
             ))}
           </div>
@@ -1047,11 +1305,10 @@ export default function BlackboardApp() {
                 onClick={() => setChalkWidth(s.width)}
                 title={`Pen size: ${s.label}`}
                 aria-label={`Pen size ${s.label}`}
-                className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded-full transition ${
-                  chalkWidth === s.width
-                    ? "bg-zinc-700 text-white"
-                    : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
-                }`}
+                className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded-full transition ${chalkWidth === s.width
+                  ? "bg-zinc-700 text-white"
+                  : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                  }`}
               >
                 <span className={`rounded-full bg-current ${s.dotClass}`} />
               </button>
@@ -1275,6 +1532,49 @@ export default function BlackboardApp() {
                   </button>
                 ))}
               </div>
+
+              {/* Past Saved Lessons inside this Worksheet Notebook */}
+              {openNotebookLessons.length > 0 && (
+                <div className="mt-5 flex w-full flex-col gap-1 px-6 text-left sm:px-10">
+                  <div className="mb-1 px-3">
+                    <span className="text-[11px] font-medium text-zinc-500">
+                      Past lessons
+                    </span>
+                  </div>
+                  {openNotebookLessons.map((item) => (
+                    <div
+                      key={item.id}
+                      className="group flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm text-zinc-400 transition hover:bg-zinc-900/90 hover:text-white"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => startDemoLesson(item)}
+                        className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-4 text-left"
+                      >
+                        <span className="flex min-w-0 items-center gap-3">
+                          <span className="text-xs text-zinc-600 group-hover:text-white">
+                            ↺
+                          </span>
+                          <span className="truncate font-excalifont text-base">
+                            {item.title}
+                          </span>
+                        </span>
+                        <span className="shrink-0 font-mono text-[11px] text-zinc-600">
+                          {formatSavedDate(item.savedAt)}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteSavedLesson(item.id)}
+                        title="Delete saved lesson"
+                        className="ml-2 shrink-0 cursor-pointer text-xs text-zinc-600 opacity-0 transition group-hover:opacity-100 hover:text-white"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </main>
 
@@ -1286,7 +1586,7 @@ export default function BlackboardApp() {
 
       {!isSessionActive && !openNotebook && (
         <>
-          <main className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center px-6">
+          <main className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center overflow-y-auto px-6 py-16">
             <div className="pointer-events-auto flex w-full max-w-2xl flex-col items-center text-center">
               {/* Brand Mark */}
               <div className="flex items-center gap-3">
@@ -1371,9 +1671,8 @@ export default function BlackboardApp() {
               {/* Gemini-Style Pill Input -> launches Gemini 3.8 Live */}
               <form
                 onSubmit={handleAskLiveFromWelcome}
-                className={`${
-                  uploadedPhoto || isExtractingWorksheet ? "mt-3" : "mt-7"
-                } flex w-full items-center gap-2 rounded-full border border-zinc-800/90 bg-zinc-900/95 px-3 py-2 shadow-[0_8px_32px_rgba(0,0,0,0.75)] backdrop-blur-md transition focus-within:border-zinc-700`}
+                className={`${uploadedPhoto || isExtractingWorksheet ? "mt-3" : "mt-7"
+                  } flex w-full items-center gap-2 rounded-full border border-zinc-800/90 bg-zinc-900/95 px-3 py-2 shadow-[0_8px_32px_rgba(0,0,0,0.75)] backdrop-blur-md transition focus-within:border-zinc-700`}
               >
                 <button
                   type="button"
@@ -1499,11 +1798,70 @@ export default function BlackboardApp() {
                 </div>
               )}
 
+              {/* Saved Live Lesson History (Replayable stroke-by-stroke) */}
+              {savedLessons.length > 0 && (
+                <div
+                  className={`${notebooks.length > 0 ? "mt-1" : "mt-5"
+                    } flex w-full flex-col gap-1 px-6 text-left sm:px-10`}
+                >
+                  <div className="mb-0.5 flex items-center justify-between px-3">
+                    <span className="text-[11px] font-medium text-zinc-500">
+                      Recent lessons
+                    </span>
+                    {savedLessons.length > 4 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllRecent((v) => !v)}
+                        className="cursor-pointer text-[11px] text-zinc-600 transition hover:text-zinc-300"
+                      >
+                        {showAllRecent ? "Show less" : `All (${savedLessons.length})`}
+                      </button>
+                    )}
+                  </div>
+                  {(showAllRecent ? savedLessons : savedLessons.slice(0, 4)).map(
+                    (item) => (
+                      <div
+                        key={item.id}
+                        className="group flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm text-zinc-300 transition hover:bg-zinc-900/90 hover:text-white"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => startDemoLesson(item)}
+                          className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-4 text-left"
+                        >
+                          <span className="flex min-w-0 items-center gap-3">
+                            <span className="text-xs text-zinc-500 group-hover:text-white">
+                              ↺
+                            </span>
+                            <span className="truncate font-excalifont text-base">
+                              {item.title}
+                            </span>
+                          </span>
+                          <span className="shrink-0 font-mono text-[11px] text-zinc-600">
+                            {formatSavedDate(item.savedAt)}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteSavedLesson(item.id)}
+                          title="Delete saved lesson"
+                          className="ml-2 shrink-0 cursor-pointer text-xs text-zinc-600 opacity-0 transition group-hover:opacity-100 hover:text-white"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    )
+                  )}
+                  <div className="my-1.5 h-px w-full bg-zinc-900" />
+                </div>
+              )}
+
               {/* Indented Offline Demo Lessons List */}
               <div
-                className={`${
-                  notebooks.length > 0 ? "mt-2" : "mt-5"
-                } flex w-full flex-col gap-1 px-6 text-left sm:px-10`}
+                className={`${notebooks.length > 0 || savedLessons.length > 0
+                  ? "mt-2"
+                  : "mt-5"
+                  } flex w-full flex-col gap-1 px-6 text-left sm:px-10`}
               >
                 {DEMO_LESSONS.map((d) => (
                   <button
@@ -1610,15 +1968,14 @@ export default function BlackboardApp() {
               <div className="mb-2.5 flex items-center justify-between gap-2 px-1">
                 <div className="flex min-w-0 items-center gap-2">
                   <span
-                    className={`text-[11px] font-medium uppercase tracking-wider ${
-                      practiceSolved ? "text-emerald-400" : "text-zinc-400"
-                    }`}
+                    className={`text-[11px] font-medium uppercase tracking-wider ${practiceSolved ? "text-emerald-400" : "text-zinc-400"
+                      }`}
                   >
                     {practiceSolved
                       ? "Correct!"
                       : wrongChoiceLabels.length > 0
-                      ? "Try again"
-                      : "Solve on paper & pick"}
+                        ? "Try again"
+                        : "Solve on paper & pick"}
                   </span>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -1661,24 +2018,22 @@ export default function BlackboardApp() {
                       type="button"
                       disabled={isWrong || practiceSolved}
                       onClick={() => handleSelectPracticeChoice(choice)}
-                      className={`flex items-center gap-3 rounded-xl border px-3 py-2 text-left transition ${
-                        isCorrectRevealed
-                          ? "border-emerald-500/70 bg-emerald-950/40 text-emerald-100"
-                          : isWrong
+                      className={`flex items-center gap-3 rounded-xl border px-3 py-2 text-left transition ${isCorrectRevealed
+                        ? "border-emerald-500/70 bg-emerald-950/40 text-emerald-100"
+                        : isWrong
                           ? "cursor-not-allowed border-red-500/35 bg-red-950/25 text-zinc-500 line-through"
                           : practiceSolved
-                          ? "border-zinc-800/60 bg-zinc-900/40 text-zinc-500"
-                          : "cursor-pointer border-zinc-800 bg-zinc-900/90 text-zinc-100 hover:border-zinc-600 hover:bg-zinc-800/90"
-                      }`}
+                            ? "border-zinc-800/60 bg-zinc-900/40 text-zinc-500"
+                            : "cursor-pointer border-zinc-800 bg-zinc-900/90 text-zinc-100 hover:border-zinc-600 hover:bg-zinc-800/90"
+                        }`}
                     >
                       <span
-                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-xs font-semibold ${
-                          isCorrectRevealed
-                            ? "bg-emerald-500 text-black"
-                            : isWrong
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-xs font-semibold ${isCorrectRevealed
+                          ? "bg-emerald-500 text-black"
+                          : isWrong
                             ? "bg-red-500/20 text-red-400"
                             : "bg-zinc-800 text-zinc-300"
-                        }`}
+                          }`}
                       >
                         {isCorrectRevealed ? "✓" : choice.label}
                       </span>
@@ -1698,11 +2053,10 @@ export default function BlackboardApp() {
               {isLiveActive && liveCaption && (
                 <div className="pointer-events-auto flex max-w-2xl items-center gap-3 rounded-2xl border border-zinc-800/80 bg-zinc-950/90 px-4 py-2.5 backdrop-blur-md">
                   <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${
-                      liveState === "connected"
-                        ? "animate-pulse bg-emerald-400"
-                        : "animate-pulse bg-amber-400"
-                    }`}
+                    className={`h-2 w-2 shrink-0 rounded-full ${liveState === "connected"
+                      ? "animate-pulse bg-emerald-400"
+                      : "animate-pulse bg-amber-400"
+                      }`}
                   />
                   <p className="font-excalifont text-base leading-snug tracking-wide text-zinc-200 sm:text-lg">
                     {liveCaption}
@@ -1731,11 +2085,10 @@ export default function BlackboardApp() {
               <div className="flex items-center gap-2">
                 <div className="flex items-center gap-2 px-1.5">
                   <span
-                    className={`h-2.5 w-2.5 rounded-full ${
-                      liveState === "connected"
-                        ? "animate-pulse bg-emerald-400 shadow-[0_0_8px_#34d399]"
-                        : "animate-pulse bg-amber-400"
-                    }`}
+                    className={`h-2.5 w-2.5 rounded-full ${liveState === "connected"
+                      ? "animate-pulse bg-emerald-400 shadow-[0_0_8px_#34d399]"
+                      : "animate-pulse bg-amber-400"
+                      }`}
                   />
                   <span className="font-mono text-xs font-medium text-zinc-200">
                     {liveState === "connected" ? "Live" : "Connecting"}
@@ -1750,18 +2103,17 @@ export default function BlackboardApp() {
                     micMuted
                       ? "Unmute microphone (M)"
                       : aiSpeaking
-                      ? handRaised
-                        ? "Hand raised — she'll call on you once she finishes this thought"
-                        : "Teacher is speaking — raise hand (H) to ask a question"
-                      : "Mute microphone (M)"
+                        ? handRaised
+                          ? "Hand raised — she'll call on you once she finishes this thought"
+                          : "Teacher is speaking — raise hand (H) to ask a question"
+                        : "Mute microphone (M)"
                   }
-                  className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition sm:h-10 sm:w-10 ${
-                    micMuted
-                      ? "bg-red-500/20 text-red-400 ring-1 ring-red-500/40 hover:bg-red-500/30"
-                      : aiSpeaking
+                  className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition sm:h-10 sm:w-10 ${micMuted
+                    ? "bg-red-500/20 text-red-400 ring-1 ring-red-500/40 hover:bg-red-500/30"
+                    : aiSpeaking
                       ? "bg-zinc-900 text-zinc-500 ring-1 ring-zinc-800 hover:bg-zinc-800 hover:text-zinc-300"
                       : "bg-zinc-800/90 text-zinc-100 hover:bg-zinc-700"
-                  }`}
+                    }`}
                 >
                   {micMuted ? (
                     <svg
@@ -1908,11 +2260,10 @@ export default function BlackboardApp() {
                 type="button"
                 onClick={() => setVoiceEnabled((v) => !v)}
                 title={voiceEnabled ? "Mute teacher voice" : "Unmute teacher voice"}
-                className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition sm:h-10 sm:w-10 ${
-                  voiceEnabled
-                    ? "bg-zinc-200 text-black hover:bg-white"
-                    : "bg-zinc-800/90 text-zinc-400 hover:bg-zinc-700 hover:text-white"
-                }`}
+                className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition sm:h-10 sm:w-10 ${voiceEnabled
+                  ? "bg-zinc-200 text-black hover:bg-white"
+                  : "bg-zinc-800/90 text-zinc-400 hover:bg-zinc-700 hover:text-white"
+                  }`}
               >
                 {voiceEnabled ? (
                   <svg
@@ -1952,11 +2303,10 @@ export default function BlackboardApp() {
                 type="button"
                 onClick={() => setShowCaption((v) => !v)}
                 title={showCaption ? "Hide captions" : "Show captions"}
-                className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[11px] font-semibold transition sm:h-10 sm:w-10 sm:text-xs ${
-                  showCaption
-                    ? "bg-zinc-200 text-black hover:bg-white"
-                    : "bg-zinc-800/90 text-zinc-300 hover:bg-zinc-700 hover:text-white"
-                }`}
+                className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[11px] font-semibold transition sm:h-10 sm:w-10 sm:text-xs ${showCaption
+                  ? "bg-zinc-200 text-black hover:bg-white"
+                  : "bg-zinc-800/90 text-zinc-300 hover:bg-zinc-700 hover:text-white"
+                  }`}
               >
                 CC
               </button>
@@ -1967,11 +2317,10 @@ export default function BlackboardApp() {
                 onClick={handleRequestPractice}
                 disabled={isRequestingPractice}
                 title="Try a similar practice problem (multiple choice)"
-                className={`flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium transition sm:h-10 ${
-                  practiceQuiz
-                    ? "bg-white text-black hover:bg-zinc-200"
-                    : "bg-zinc-800/90 text-zinc-200 hover:bg-zinc-700 hover:text-white"
-                } disabled:opacity-60`}
+                className={`flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium transition sm:h-10 ${practiceQuiz
+                  ? "bg-white text-black hover:bg-zinc-200"
+                  : "bg-zinc-800/90 text-zinc-200 hover:bg-zinc-700 hover:text-white"
+                  } disabled:opacity-60`}
               >
                 <svg
                   width="14"
@@ -1996,11 +2345,10 @@ export default function BlackboardApp() {
                 type="button"
                 onClick={toggleRaiseHand}
                 title={handRaised ? "Lower hand (H)" : "Raise hand / send board snapshot (H)"}
-                className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition sm:h-10 sm:w-10 ${
-                  handRaised
-                    ? "bg-white text-black shadow-[0_0_14px_rgba(255,255,255,0.3)] hover:bg-zinc-200"
-                    : "bg-zinc-800/90 text-zinc-200 hover:bg-zinc-700 hover:text-white"
-                }`}
+                className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition sm:h-10 sm:w-10 ${handRaised
+                  ? "bg-white text-black shadow-[0_0_14px_rgba(255,255,255,0.3)] hover:bg-zinc-200"
+                  : "bg-zinc-800/90 text-zinc-200 hover:bg-zinc-700 hover:text-white"
+                  }`}
               >
                 <svg
                   width="18"
@@ -2028,11 +2376,10 @@ export default function BlackboardApp() {
                     ? "Auto-Follow Camera ON — click to recenter (F)"
                     : "Camera paused — click to recenter & follow AI (F)"
                 }
-                className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-sm transition sm:h-10 sm:w-10 ${
-                  autoFollow
-                    ? "bg-zinc-800/90 text-emerald-400 ring-1 ring-emerald-500/40 hover:bg-zinc-700"
-                    : "bg-zinc-800/90 text-zinc-400 hover:bg-zinc-700 hover:text-white"
-                }`}
+                className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-sm transition sm:h-10 sm:w-10 ${autoFollow
+                  ? "bg-zinc-800/90 text-emerald-400 ring-1 ring-emerald-500/40 hover:bg-zinc-700"
+                  : "bg-zinc-800/90 text-zinc-400 hover:bg-zinc-700 hover:text-white"
+                  }`}
               >
                 ⌖
               </button>
@@ -2042,11 +2389,10 @@ export default function BlackboardApp() {
                 type="button"
                 onClick={() => setShowTools((v) => !v)}
                 title="Toggle drawing tools (T)"
-                className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-sm transition sm:h-10 sm:w-10 ${
-                  showTools
-                    ? "bg-zinc-200 text-black hover:bg-white"
-                    : "bg-zinc-800/90 text-zinc-200 hover:bg-zinc-700 hover:text-white"
-                }`}
+                className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-sm transition sm:h-10 sm:w-10 ${showTools
+                  ? "bg-zinc-200 text-black hover:bg-white"
+                  : "bg-zinc-800/90 text-zinc-200 hover:bg-zinc-700 hover:text-white"
+                  }`}
               >
                 ✎
               </button>
@@ -2060,16 +2406,14 @@ export default function BlackboardApp() {
                     ? "Stop recording & download .webm video"
                     : "Record lesson video (.webm)"
                 }
-                className={`flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full transition sm:h-10 ${
-                  isRecording
-                    ? "bg-white px-2.5 text-black hover:bg-zinc-200 sm:px-3"
-                    : "w-9 bg-zinc-800/90 text-zinc-200 hover:bg-zinc-700 hover:text-white sm:w-10"
-                }`}
+                className={`flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full transition sm:h-10 ${isRecording
+                  ? "bg-white px-2.5 text-black hover:bg-zinc-200 sm:px-3"
+                  : "w-9 bg-zinc-800/90 text-zinc-200 hover:bg-zinc-700 hover:text-white sm:w-10"
+                  }`}
               >
                 <span
-                  className={`h-2.5 w-2.5 rounded-full ${
-                    isRecording ? "animate-pulse bg-red-600" : "bg-current"
-                  }`}
+                  className={`h-2.5 w-2.5 rounded-full ${isRecording ? "animate-pulse bg-red-600" : "bg-current"
+                    }`}
                 />
                 {isRecording && (
                   <span className="font-mono text-[11px] font-semibold">
