@@ -1,26 +1,119 @@
 @import "tailwindcss";
 
+/* Preload Excalidraw's authentic Excalifont directly from public/excalidraw-assets */
+@font-face {
+  font-family: "Excalifont";
+  src: url("/excalidraw-assets/fonts/Excalifont/Excalifont-Regular-a88b72a24fb54c9f94e3b5fdaa7481c9.woff2")
+    format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Virgil";
+  src: url("/excalidraw-assets/fonts/Virgil/Virgil-Regular.woff2")
+    format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #000000;
+  --foreground: #f8fafc;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  --font-excalifont: "Excalifont", "Virgil", cursive;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+html,
+body {
+  background: #000000;
+  color: #f8fafc;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+/* Excalidraw Pure-Black Blackboard Overrides
+   We run Excalidraw in theme="light" so it NEVER applies dark-mode CSS invert()
+   to canvas chalk colors (#f8fafc, #ef4444, #facc15, #38bdf8, #4ade80),
+   while theming Excalidraw's own UI panels dark when Tools are toggled open. */
+.blaqbrd-excalidraw .excalidraw {
+  --color-surface-canvas: #000000;
+  --island-bg-color: #09090b;
+  --color-surface-low: #18181b;
+  --color-surface-mid: #27272a;
+  --color-surface-high: #27272a;
+  --color-on-surface: #f4f4f5;
+  --color-gray-100: #f4f4f5;
+  --icon-fill-color: #e4e4e7;
+  --button-gray-1: #18181b;
+  --button-gray-2: #27272a;
+  --button-gray-3: #3f3f46;
+  --dialog-border-color: #27272a;
+  --default-border-color: #27272a;
+  --popup-bg-color: #09090b;
+  --popup-secondary-bg-color: #18181b;
+  --popup-text-color: #f4f4f5;
+  --shadow-island: 0 8px 30px rgba(0, 0, 0, 0.75);
+}
+
+/* When Drawing Tools are open, keep only the lean math toolbar
+   (Hand, Selection, Ellipse, Arrow, Draw/Pen, Text, Eraser) and properties panel;
+   hide diagramming bloat (Lock, Rectangle, Diamond, Line, Image, More Tools)
+   and chrome (top-left menu, Library, Help). */
+.blaqbrd-excalidraw.blaqbrd-show-tools .dropdown-menu-button,
+.blaqbrd-excalidraw.blaqbrd-show-tools .main-menu-trigger,
+.blaqbrd-excalidraw.blaqbrd-show-tools .layer-ui__wrapper__top-right,
+.blaqbrd-excalidraw.blaqbrd-show-tools .sidebar-trigger,
+.blaqbrd-excalidraw.blaqbrd-show-tools .library-button,
+.blaqbrd-excalidraw.blaqbrd-show-tools .help-icon,
+.blaqbrd-excalidraw.blaqbrd-show-tools .layer-ui__wrapper__footer-right,
+.blaqbrd-excalidraw.blaqbrd-show-tools label[title*="Keep selected tool active"],
+.blaqbrd-excalidraw.blaqbrd-show-tools [data-testid="toolbar-lock"],
+.blaqbrd-excalidraw.blaqbrd-show-tools [data-testid="toolbar-rectangle"],
+.blaqbrd-excalidraw.blaqbrd-show-tools [data-testid="toolbar-diamond"],
+.blaqbrd-excalidraw.blaqbrd-show-tools [data-testid="toolbar-line"],
+.blaqbrd-excalidraw.blaqbrd-show-tools [data-testid="toolbar-image"],
+.blaqbrd-excalidraw.blaqbrd-show-tools .App-toolbar__divider,
+.blaqbrd-excalidraw.blaqbrd-show-tools .App-toolbar__extra-tools-trigger,
+.blaqbrd-excalidraw.blaqbrd-show-tools [data-testid="toolbar-extra-tools"],
+.blaqbrd-excalidraw.blaqbrd-show-tools .App-menu__left,
+.blaqbrd-excalidraw.blaqbrd-show-tools .Island.App-menu__left {
+  display: none !important;
+}
+
+/* Move Excalidraw's bottom-left Zoom & Undo/Redo controls to the empty top-left corner
+   so they never collide with our bottom classroom dock. */
+.blaqbrd-excalidraw.blaqbrd-show-tools .layer-ui__wrapper__footer-left {
+  position: fixed !important;
+  top: 16px !important;
+  left: 16px !important;
+  bottom: auto !important;
+  z-index: 25 !important;
+}
+
+/* Distraction-free blackboard mode (default): completely hide Excalidraw's desktop & mobile UI overlays */
+.blaqbrd-excalidraw.blaqbrd-hide-chrome .layer-ui__wrapper,
+.blaqbrd-excalidraw.blaqbrd-hide-chrome .App-bottom-bar,
+.blaqbrd-excalidraw.blaqbrd-hide-chrome .App-menu_bottom,
+.blaqbrd-excalidraw.blaqbrd-hide-chrome .mobile-misc-tools-container,
+.blaqbrd-excalidraw.blaqbrd-hide-chrome .dropdown-menu-button,
+.blaqbrd-excalidraw.blaqbrd-hide-chrome .main-menu-trigger,
+.blaqbrd-excalidraw.blaqbrd-hide-chrome .context-menu {
+  display: none !important;
 }
