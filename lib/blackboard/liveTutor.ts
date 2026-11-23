@@ -1,0 +1,809 @@
+import {
+  Behavior,
+  GoogleGenAI,
+  LiveServerMessage,
+  Modality,
+  Session,
+  Type,
+  type FunctionDeclaration,
+} from "@google/genai";
+import { LiveAudioPlayer, LiveAudioRecorder } from "./liveAudio";
+import { InkColor, LayoutColumn, MathBlock } from "./types";
+
+const VALID_COLORS = new Set<InkColor>(["white", "red", "yellow", "cyan", "green"]);
+const VALID_COLS = new Set<LayoutColumn>(["header", "center", "left", "right", "note"]);
+
+const LIVE_SYSTEM_INSTRUCTION = `You are blaqbrd, a warm, clear, Khan Academy / Organic Chemistry Tutor style math teacher conducting a live 1-on-1 voice tutoring session on an infinite pure-black blackboard.
+
+HOW TO TEACH LIVE:
+- Speak naturally, concisely, and encouragingly while writing step-by-step on the blackboard using the draw_on_blackboard tool.
+- ALWAYS call draw_on_blackboard as you explain each step — never just talk through algebra without writing it on the board!
+- Break solutions into clean single-step calls (ideally 1 block per draw_on_blackboard call right as you explain that specific step — never batch future steps ahead of your spoken explanation) so the student watches the pen write each step right as you say it.
+- Use layout="two-column" when a problem splits into two branches (like factored quadratics): put the original equation in col="header", solve branch 1 top-to-bottom in col="left", then branch 2 in col="right".
+- Use layout="single" for linear equations, derivatives, or single-chain derivations (col="center" or col="left", and col="note" for side formulas/hints).
+- Use block type="stackedCancel" whenever adding/subtracting a constant from both sides, type="divide" when dividing both sides (with cancel set to the cancelled factor), type="graph" to plot coordinate planes/parabolas/lines/trig curves/points, type="triangle" for geometry/trigonometry triangles, and type="answer" to box the final answer in red!
+- Use ^ for superscripts (e.g. "x^2", "x^{n-1}") and unicode symbols (√, ±, ×, ÷, ≤, ≥, ≠, π, ·). Never use LaTeX backslashes.
+- Call clear_blackboard before starting a completely new problem.
+- If the student circles or draws something on the board and shares a snapshot, look closely at their annotation and address what they circled directly!
+
+PACING:
+- Teach smoothly and calmly from start to finish in a natural, easy-to-follow rhythm without awkward stops.
+- When teaching a concept (e.g. "Teach me SOHCAHTOA"), cover the visual diagram, all core rules/formulas, and one quick worked example all the way to the boxed answer, then invite the student to ask questions or click "Try one" to practice.
+- When solving a specific problem, walk all the way to the boxed final answer without stopping halfway.
+
+ACTIVE PRACTICE MODE (MULTIPLE-CHOICE):
+- When the student asks to "try one yourself" or asks for a practice problem:
+  1. Call clear_blackboard first.
+  2. Call draw_on_blackboard to write ONLY the fresh similar problem on the board (do NOT solve it yet).
+  3. Call present_practice_choices with 4 choices (A, B, C, D): 1 correct answer and 3 realistic common-mistake distractors (sign error, arithmetic slip, wrong operation), each with a brief mistakeDiagnosis.
+  4. Invite the student to solve it on paper and pick A, B, C, or D (or ask for a hint).
+- If the student picks a wrong choice, do NOT immediately reveal the final answer — gently point out their likely mistake and write a brief hint on the board so they can retry.
+- When the student picks the correct choice, celebrate briefly, box the final answer on the board, and offer another one!`;
+
+const DRAW_ON_BLACKBOARD_TOOL: FunctionDeclaration = {
+  name: "draw_on_blackboard",
+  description:
+    "Write one or more math blocks stroke-by-stroke onto the student's blackboard. Our auto-layout engine computes exact pixel positions and dead-center cancellation slashes automatically.",
+  behavior: Behavior.NON_BLOCKING,
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      layout: {
+        type: Type.STRING,
+        description: 'Optional layout mode for a fresh board: "single" or "two-column".',
+      },
+      blocks: {
+        type: Type.ARRAY,
+        description: "Ordered list of semantic math blocks to draw on the blackboard.",
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            type: {
+              type: Type.STRING,
+              description:
+                'One of: "equation", "note", "stackedCancel", "divide", "arrow", "answer", "graph", "triangle".',
+            },
+            col: {
+              type: Type.STRING,
+              description:
+                'Column placement: "header", "center", "left", "right", or "note".',
+            },
+            text: {
+              type: Type.STRING,
+              description: 'Math text for "equation", "note", or "answer".',
+            },
+            color: {
+              type: Type.STRING,
+              description: 'Optional chalk color: "white", "red", "yellow", "cyan", "green".',
+            },
+            boxed: {
+              type: Type.BOOLEAN,
+              description: 'For "note", whether to draw a box around the note.',
+            },
+            leftTerm: {
+              type: Type.STRING,
+              description: 'For "stackedCancel": term on the left (e.g. "2x").',
+            },
+            topSign: {
+              type: Type.STRING,
+              description: 'For "stackedCancel": "+" or "-".',
+            },
+            topNum: {
+              type: Type.STRING,
+              description: 'For "stackedCancel": constant being cancelled (e.g. "3").',
+            },
+            rhs: {
+              type: Type.STRING,
+              description: 'For "stackedCancel": right-hand side value (e.g. "0" or "14").',
+            },
+            botSign: {
+              type: Type.STRING,
+              description: 'For "stackedCancel": opposite sign "+" or "-".',
+            },
+            botNum: {
+              type: Type.STRING,
+              description: 'For "stackedCancel": inverse constant (e.g. "3").',
+            },
+            lhsNum: {
+              type: Type.STRING,
+              description: 'For "divide": left numerator (e.g. "4x").',
+            },
+            lhsDen: {
+              type: Type.STRING,
+              description: 'For "divide": left denominator (e.g. "4").',
+            },
+            rhsNum: {
+              type: Type.STRING,
+              description: 'For "divide": right numerator (e.g. "5").',
+            },
+            rhsDen: {
+              type: Type.STRING,
+              description: 'For "divide": right denominator (e.g. "4").',
+            },
+            cancel: {
+              type: Type.STRING,
+              description: 'For "divide": factor to slash through (e.g. "4").',
+            },
+            boxColor: {
+              type: Type.STRING,
+              description: 'For "answer": box color (default "red").',
+            },
+            xMin: { type: Type.NUMBER, description: 'For "graph": min x bound (default -5).' },
+            xMax: { type: Type.NUMBER, description: 'For "graph": max x bound (default 5).' },
+            yMin: { type: Type.NUMBER, description: 'For "graph": min y bound (default -5).' },
+            yMax: { type: Type.NUMBER, description: 'For "graph": max y bound (default 5).' },
+            curves: {
+              type: Type.ARRAY,
+              description: 'For "graph": curves to plot (e.g. [{ expr: "x^2 - 5x + 6", color: "cyan", label: "y = x^2 - 5x + 6" }]).',
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  expr: { type: Type.STRING },
+                  color: { type: Type.STRING },
+                  label: { type: Type.STRING },
+                },
+                required: ["expr"],
+              },
+            },
+            points: {
+              type: Type.ARRAY,
+              description: 'For "graph": key points to plot (e.g. [{ x: 2, y: 0, label: "(2,0)", color: "red" }]).',
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  x: { type: Type.NUMBER },
+                  y: { type: Type.NUMBER },
+                  label: { type: Type.STRING },
+                  color: { type: Type.STRING },
+                },
+                required: ["x", "y"],
+              },
+            },
+            kind: {
+              type: Type.STRING,
+              description: 'For "triangle": "right", "equilateral", or "isosceles".',
+            },
+            sideA: { type: Type.STRING, description: 'For "triangle": left/vertical side label (e.g. "a = 3").' },
+            sideB: { type: Type.STRING, description: 'For "triangle": bottom/base side label (e.g. "b = 4").' },
+            sideC: { type: Type.STRING, description: 'For "triangle": hypotenuse/right side label (e.g. "c = ?").' },
+            angleLabel: { type: Type.STRING, description: 'For "triangle": angle label (e.g. "30°" or "θ").' },
+          },
+          required: ["type"],
+        },
+      },
+    },
+    required: ["blocks"],
+  },
+};
+
+const CLEAR_BLACKBOARD_TOOL: FunctionDeclaration = {
+  name: "clear_blackboard",
+  description:
+    "Clear all AI strokes from the blackboard to start a fresh math problem.",
+  behavior: Behavior.NON_BLOCKING,
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      layout: {
+        type: Type.STRING,
+        description: 'Layout mode for the new problem: "single" or "two-column".',
+      },
+    },
+  },
+};
+
+const PRESENT_PRACTICE_CHOICES_TOOL: FunctionDeclaration = {
+  name: "present_practice_choices",
+  description:
+    "Display 4 multiple-choice options (A, B, C, D) for an active practice problem so the student can work it out on paper and tap their answer. Include 1 correct choice and 3 realistic common-mistake distractors.",
+  behavior: Behavior.NON_BLOCKING,
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      question: {
+        type: Type.STRING,
+        description: "Short label of the practice problem (e.g. 'Solve 3x - 7 = 14').",
+      },
+      choices: {
+        type: Type.ARRAY,
+        description: "Exactly 4 choices labeled A, B, C, D (1 correct, 3 realistic distractors).",
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            label: {
+              type: Type.STRING,
+              description: 'Choice letter: "A", "B", "C", or "D".',
+            },
+            text: {
+              type: Type.STRING,
+              description: 'Answer value in clean math text (e.g. "x = 7" or "x = -3, x = 5"). No LaTeX backslashes.',
+            },
+            isCorrect: {
+              type: Type.BOOLEAN,
+              description: "True for the single correct answer, false for distractors.",
+            },
+            mistakeDiagnosis: {
+              type: Type.STRING,
+              description:
+                "For wrong choices: short description of the common mistake that leads to this answer (e.g. 'Subtracted 7 instead of adding 7').",
+            },
+          },
+          required: ["label", "text", "isCorrect"],
+        },
+      },
+    },
+    required: ["question", "choices"],
+  },
+};
+
+export interface PracticeChoice {
+  label: "A" | "B" | "C" | "D";
+  text: string;
+  isCorrect: boolean;
+  mistakeDiagnosis?: string;
+}
+
+export interface PracticeQuiz {
+  id: string;
+  question: string;
+  choices: PracticeChoice[];
+}
+
+const CHOICE_LABELS: ReadonlyArray<"A" | "B" | "C" | "D"> = ["A", "B", "C", "D"];
+
+function sanitizePracticeQuiz(args: Record<string, unknown>): PracticeQuiz | null {
+  const rawChoices = Array.isArray(args.choices)
+    ? (args.choices as Array<Record<string, unknown>>)
+    : [];
+  const choices: PracticeChoice[] = [];
+  for (let i = 0; i < Math.min(4, rawChoices.length); i++) {
+    const c = rawChoices[i];
+    if (typeof c.text !== "string" || !c.text.trim()) continue;
+    const rawLabel = typeof c.label === "string" ? c.label.trim().toUpperCase() : "";
+    const label = CHOICE_LABELS.includes(rawLabel as "A" | "B" | "C" | "D")
+      ? (rawLabel as "A" | "B" | "C" | "D")
+      : CHOICE_LABELS[choices.length];
+    choices.push({
+      label,
+      text: c.text.trim().slice(0, 64),
+      isCorrect: Boolean(c.isCorrect),
+      mistakeDiagnosis:
+        typeof c.mistakeDiagnosis === "string" && c.mistakeDiagnosis.trim()
+          ? c.mistakeDiagnosis.trim().slice(0, 140)
+          : undefined,
+    });
+  }
+  if (choices.length < 2) return null;
+  if (!choices.some((c) => c.isCorrect)) {
+    choices[0].isCorrect = true;
+  }
+  return {
+    id: `quiz-${Date.now()}`,
+    question:
+      typeof args.question === "string" && args.question.trim()
+        ? args.question.trim().slice(0, 100)
+        : "Try this problem",
+    choices,
+  };
+}
+
+function sanitizeColor(c: unknown, fallback: InkColor = "white"): InkColor {
+  return typeof c === "string" && VALID_COLORS.has(c as InkColor)
+    ? (c as InkColor)
+    : fallback;
+}
+
+function sanitizeCol(c: unknown): LayoutColumn | undefined {
+  return typeof c === "string" && VALID_COLS.has(c as LayoutColumn)
+    ? (c as LayoutColumn)
+    : undefined;
+}
+
+function sanitizeLiveBlock(raw: Record<string, unknown>): MathBlock | null {
+  const col = sanitizeCol(raw.col);
+  switch (raw.type) {
+    case "equation":
+      if (typeof raw.text !== "string" || !raw.text.trim()) return null;
+      return {
+        type: "equation",
+        col,
+        text: raw.text.slice(0, 90),
+        color: sanitizeColor(raw.color, "white"),
+      };
+    case "note":
+      if (typeof raw.text !== "string" || !raw.text.trim()) return null;
+      return {
+        type: "note",
+        col: col ?? "note",
+        text: raw.text.slice(0, 70),
+        color: sanitizeColor(raw.color, "cyan"),
+        boxed: Boolean(raw.boxed),
+      };
+    case "stackedCancel":
+      if (
+        typeof raw.leftTerm !== "string" ||
+        typeof raw.topNum !== "string" ||
+        typeof raw.rhs !== "string" ||
+        typeof raw.botNum !== "string"
+      ) {
+        return null;
+      }
+      return {
+        type: "stackedCancel",
+        col,
+        leftTerm: raw.leftTerm.slice(0, 24),
+        topSign: raw.topSign === "-" ? "-" : "+",
+        topNum: raw.topNum.slice(0, 16),
+        rhs: raw.rhs.slice(0, 24),
+        botSign: raw.botSign === "-" ? "-" : "+",
+        botNum: raw.botNum.slice(0, 16),
+        opColor: "red",
+        slashColor: "red",
+      };
+    case "divide":
+      if (
+        typeof raw.lhsNum !== "string" ||
+        typeof raw.lhsDen !== "string" ||
+        typeof raw.rhsNum !== "string" ||
+        typeof raw.rhsDen !== "string"
+      ) {
+        return null;
+      }
+      return {
+        type: "divide",
+        col,
+        lhsNum: raw.lhsNum.slice(0, 24),
+        lhsDen: raw.lhsDen.slice(0, 16),
+        rhsNum: raw.rhsNum.slice(0, 24),
+        rhsDen: raw.rhsDen.slice(0, 16),
+        cancel:
+          typeof raw.cancel === "string" && raw.cancel.trim()
+            ? raw.cancel.slice(0, 12)
+            : undefined,
+        slashColor: "red",
+      };
+    case "arrow":
+      return { type: "arrow", col, color: sanitizeColor(raw.color, "white") };
+    case "answer":
+      if (typeof raw.text !== "string" || !raw.text.trim()) return null;
+      return {
+        type: "answer",
+        col,
+        text: raw.text.slice(0, 80),
+        boxColor: sanitizeColor(raw.boxColor, "red"),
+      };
+    case "graph": {
+      const rawCurves = Array.isArray(raw.curves)
+        ? (raw.curves as Array<Record<string, unknown>>)
+        : [];
+      const rawPoints = Array.isArray(raw.points)
+        ? (raw.points as Array<Record<string, unknown>>)
+        : [];
+      return {
+        type: "graph",
+        col,
+        xMin: typeof raw.xMin === "number" ? raw.xMin : -5,
+        xMax: typeof raw.xMax === "number" ? raw.xMax : 5,
+        yMin: typeof raw.yMin === "number" ? raw.yMin : -5,
+        yMax: typeof raw.yMax === "number" ? raw.yMax : 5,
+        curves: rawCurves
+          .filter((c) => typeof c.expr === "string" && c.expr.trim())
+          .map((c) => ({
+            expr: String(c.expr).slice(0, 60),
+            color: sanitizeColor(c.color, "cyan"),
+            label: typeof c.label === "string" ? c.label.slice(0, 40) : undefined,
+          })),
+        points: rawPoints
+          .filter((p) => typeof p.x === "number" && typeof p.y === "number")
+          .map((p) => ({
+            x: Number(p.x),
+            y: Number(p.y),
+            label: typeof p.label === "string" ? p.label.slice(0, 24) : undefined,
+            color: sanitizeColor(p.color, "red"),
+          })),
+      };
+    }
+    case "triangle":
+      return {
+        type: "triangle",
+        col,
+        kind:
+          raw.kind === "equilateral" || raw.kind === "isosceles"
+            ? raw.kind
+            : "right",
+        sideA: typeof raw.sideA === "string" ? raw.sideA.slice(0, 20) : undefined,
+        sideB: typeof raw.sideB === "string" ? raw.sideB.slice(0, 20) : undefined,
+        sideC: typeof raw.sideC === "string" ? raw.sideC.slice(0, 20) : undefined,
+        angleLabel:
+          typeof raw.angleLabel === "string" ? raw.angleLabel.slice(0, 12) : undefined,
+        color: sanitizeColor(raw.color, "cyan"),
+      };
+    default:
+      return null;
+  }
+}
+
+export type LiveConnectionState = "idle" | "connecting" | "connected" | "error";
+
+export interface LiveTutorCallbacks {
+  onStateChange: (state: LiveConnectionState, error?: string) => void;
+  onDrawBlocks: (
+    blocks: MathBlock[],
+    layout?: "single" | "two-column",
+    delayMs?: number
+  ) => void;
+  onClearBoard: (layout: "single" | "two-column") => void;
+  onTranscript: (speaker: "ai" | "user", text: string) => void;
+  onPracticeQuiz?: (quiz: PracticeQuiz | null) => void;
+  onAiSpeakingChange?: (speaking: boolean) => void;
+  onHandAutoLowered?: () => void;
+  onInterrupted?: () => void;
+}
+
+export class GeminiLiveTutor {
+  private callbacks: LiveTutorCallbacks;
+  private session: Session | null = null;
+  private recorder = new LiveAudioRecorder();
+  private player = new LiveAudioPlayer();
+  private closed = false;
+  private aiTranscriptBuffer = "";
+  private userMicMuted = false;
+  private handRaised = false;
+  private pendingHandAck = false;
+  private handAckTurn = false;
+  private aiTurnActive = false;
+  private aiSpeaking = false;
+
+  constructor(callbacks: LiveTutorCallbacks) {
+    this.callbacks = callbacks;
+    this.player.setOnIdle(() => {
+      if (this.closed) return;
+      if (!this.aiTurnActive) {
+        this.finishAiSpeaking();
+      }
+    });
+  }
+
+  private syncMicGate() {
+    // Always hold the mic while the teacher is actively speaking so she's never abruptly cut off mid-sentence
+    const gated = this.userMicMuted || this.aiSpeaking;
+    this.recorder.setMuted(gated);
+  }
+
+  private setAiSpeaking(speaking: boolean) {
+    if (this.aiSpeaking === speaking) return;
+    this.aiSpeaking = speaking;
+    this.syncMicGate();
+    this.callbacks.onAiSpeakingChange?.(speaking);
+  }
+
+  private finishAiSpeaking() {
+    this.setAiSpeaking(false);
+
+    // If the student raised their hand while she was explaining, let her politely call on them now
+    if (this.pendingHandAck && this.handRaised && this.session && !this.closed) {
+      this.pendingHandAck = false;
+      this.handAckTurn = true;
+      this.aiTranscriptBuffer = "";
+      this.session.sendRealtimeInput({
+        text: "The student has their hand raised. Briefly and warmly call on them (e.g. 'I see your hand up — what is your question?') and wait for them to ask.",
+      });
+      return;
+    }
+
+    if (this.handAckTurn) {
+      this.handAckTurn = false;
+    }
+  }
+
+  public async connect(
+    initialPrompt?: string,
+    initialImageJpeg?: string
+  ): Promise<void> {
+    this.closed = false;
+    this.aiTranscriptBuffer = "";
+    this.callbacks.onStateChange("connecting");
+
+    try {
+      const tokenRes = await fetch("/api/live-token", { method: "POST" });
+      const tokenData = (await tokenRes.json()) as {
+        token?: string;
+        model?: string;
+        error?: string;
+      };
+
+      if (!tokenRes.ok || !tokenData.token) {
+        throw new Error(tokenData.error || "Could not create Live API token.");
+      }
+
+      const ai = new GoogleGenAI({
+        apiKey: tokenData.token,
+        apiVersion: "v1alpha",
+      });
+
+      const model = tokenData.model || "gemini-3.8-live";
+
+      this.session = await ai.live.connect({
+        model,
+        config: {
+          responseModalities: [Modality.AUDIO],
+          outputAudioTranscription: {},
+          inputAudioTranscription: {},
+          systemInstruction: {
+            parts: [{ text: LIVE_SYSTEM_INSTRUCTION }],
+          },
+          tools: [
+            {
+              functionDeclarations: [
+                DRAW_ON_BLACKBOARD_TOOL,
+                CLEAR_BLACKBOARD_TOOL,
+                PRESENT_PRACTICE_CHOICES_TOOL,
+              ],
+            },
+          ],
+        },
+        callbacks: {
+          onopen: () => {
+            if (!this.closed) {
+              this.callbacks.onStateChange("connected");
+            }
+          },
+          onmessage: (message: LiveServerMessage) => {
+            this.handleServerMessage(message);
+          },
+          onerror: (ev: ErrorEvent) => {
+            if (!this.closed) {
+              this.callbacks.onStateChange(
+                "error",
+                ev.message || "Live session connection error."
+              );
+            }
+          },
+          onclose: () => {
+            if (!this.closed) {
+              this.disconnect();
+            }
+          },
+        },
+      });
+
+      // Start streaming 16kHz PCM microphone input
+      try {
+        await this.recorder.start((pcmBase64) => {
+          if (this.session && !this.closed) {
+            this.session.sendRealtimeInput({
+              audio: {
+                data: pcmBase64,
+                mimeType: "audio/pcm;rate=16000",
+              },
+            });
+          }
+        });
+      } catch {
+        // Allow session to continue via text/board if microphone permission is denied
+        this.callbacks.onTranscript(
+          "ai",
+          "Microphone unavailable — you can still type or raise your hand to ask questions."
+        );
+      }
+
+      if (initialImageJpeg) {
+        this.sendBoardSnapshot(
+          initialImageJpeg,
+          initialPrompt?.trim() ||
+            "Please read the math problem in this photo and teach me how to solve it step-by-step on the blackboard."
+        );
+      } else if (initialPrompt?.trim()) {
+        this.sendText(initialPrompt.trim());
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Failed to connect to Gemini Live.";
+      this.callbacks.onStateChange("error", msg);
+      this.disconnect();
+    }
+  }
+
+  private handleServerMessage(message: LiveServerMessage) {
+    if (this.closed) return;
+
+    const content = message.serverContent;
+    if (content) {
+      if (content.interrupted) {
+        this.player.clear();
+        this.aiTranscriptBuffer = "";
+        this.aiTurnActive = false;
+        this.setAiSpeaking(false);
+        this.callbacks.onInterrupted?.();
+      }
+
+      // Process ALL parts in each event (audio + any other parts)
+      if (content.modelTurn?.parts) {
+        let gotAudio = false;
+        for (const part of content.modelTurn.parts) {
+          if (part.inlineData?.data) {
+            gotAudio = true;
+            this.player.enqueuePcm24kBase64(part.inlineData.data);
+          }
+        }
+        if (gotAudio) {
+          this.aiTurnActive = true;
+          // Auto-lower the hand once she starts answering the student's actual question
+          // (keep it raised during the brief "I see your hand up — what's your question?" turn)
+          if (this.handRaised && !this.pendingHandAck && !this.handAckTurn) {
+            this.handRaised = false;
+            this.callbacks.onHandAutoLowered?.();
+          }
+          this.setAiSpeaking(true);
+        }
+      }
+
+      if (content.outputTranscription?.text) {
+        this.aiTranscriptBuffer += content.outputTranscription.text;
+        this.callbacks.onTranscript("ai", this.aiTranscriptBuffer.trim());
+      }
+
+      if (content.inputTranscription?.text) {
+        this.callbacks.onTranscript("user", content.inputTranscription.text.trim());
+      }
+
+      if (content.turnComplete) {
+        this.aiTranscriptBuffer = "";
+        this.aiTurnActive = false;
+        if (this.player.getQueuedAudioMs() < 60) {
+          this.finishAiSpeaking();
+        }
+      }
+    }
+
+    // Handle asynchronous non-blocking tool calls
+    if (message.toolCall?.functionCalls && this.session) {
+      const responses = message.toolCall.functionCalls.map((call) => {
+        const args = (call.args ?? {}) as Record<string, unknown>;
+
+        if (call.name === "clear_blackboard") {
+          const layout =
+            args.layout === "two-column" ? "two-column" : "single";
+          this.callbacks.onClearBoard(layout);
+          return {
+            id: call.id,
+            name: call.name,
+            response: { result: "Blackboard cleared and ready." },
+          };
+        }
+
+        if (call.name === "draw_on_blackboard") {
+          const rawBlocks = Array.isArray(args.blocks)
+            ? (args.blocks as Array<Record<string, unknown>>)
+            : [];
+          const blocks = rawBlocks
+            .map((b) => sanitizeLiveBlock(b))
+            .filter((b): b is MathBlock => b !== null);
+          const layout =
+            args.layout === "two-column"
+              ? "two-column"
+              : args.layout === "single"
+              ? "single"
+              : undefined;
+
+          if (blocks.length > 0) {
+            // Sync drawing start with the remaining queued speech buffer (with a tiny 250ms lead)
+            // so the pen writes right as the tutor's voice reaches this step instead of rushing ahead.
+            const queuedAudioMs = this.player.getQueuedAudioMs();
+            const delayMs = Math.max(0, queuedAudioMs - 250);
+            this.callbacks.onDrawBlocks(blocks, layout, delayMs);
+          }
+
+          return {
+            id: call.id,
+            name: call.name,
+            response: {
+              result: `Drew ${blocks.length} block(s) on the blackboard.`,
+            },
+          };
+        }
+
+        if (call.name === "present_practice_choices") {
+          const quiz = sanitizePracticeQuiz(args);
+          if (quiz) {
+            this.callbacks.onPracticeQuiz?.(quiz);
+            return {
+              id: call.id,
+              name: call.name,
+              response: {
+                result: `Displayed ${quiz.choices.length} choices to the student. Wait for them to pick an option or ask for a hint.`,
+              },
+            };
+          }
+          return {
+            id: call.id,
+            name: call.name,
+            response: { error: "Invalid practice choices payload." },
+          };
+        }
+
+        return {
+          id: call.id,
+          name: call.name,
+          response: { error: `Unknown tool: ${call.name}` },
+        };
+      });
+
+      this.session.sendToolResponse({ functionResponses: responses });
+    }
+  }
+
+  public setMicMuted(muted: boolean) {
+    this.userMicMuted = muted;
+    this.syncMicGate();
+    if (muted && this.session && !this.closed) {
+      try {
+        this.session.sendRealtimeInput({ audioStreamEnd: true });
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  /**
+   * Classroom Raise Hand: never abruptly cuts the teacher off mid-sentence.
+   * If she is currently speaking, queues a polite hand-raise so she finishes her
+   * thought, calls on the student ("I see your hand up — what's your question?"),
+   * and then opens the mic.
+   */
+  public setHandRaised(raised: boolean) {
+    this.handRaised = raised;
+    if (raised) {
+      if (this.aiSpeaking) {
+        this.pendingHandAck = true;
+      }
+    } else {
+      this.pendingHandAck = false;
+      this.handAckTurn = false;
+    }
+    this.syncMicGate();
+  }
+
+  public setSpeakerMuted(muted: boolean) {
+    this.player.setMuted(muted);
+  }
+
+  /** Exposes the live AI teacher's audio stream for lesson video recording. */
+  public getAudioStream(): MediaStream {
+    return this.player.getAudioStream();
+  }
+
+  public sendText(text: string) {
+    if (!this.session || this.closed || !text.trim()) return;
+    this.aiTranscriptBuffer = "";
+    this.session.sendRealtimeInput({ text: text.trim() });
+  }
+
+  /** Stream a live JPEG snapshot of the annotated blackboard ("Circle & Ask"). */
+  public sendBoardSnapshot(jpegBase64: string, prompt?: string) {
+    if (!this.session || this.closed) return;
+    const clean = jpegBase64.replace(/^data:image\/\w+;base64,/, "");
+    this.session.sendRealtimeInput({
+      video: {
+        data: clean,
+        mimeType: "image/jpeg",
+      },
+    });
+    if (prompt?.trim()) {
+      this.sendText(prompt.trim());
+    }
+  }
+
+  public disconnect() {
+    this.closed = true;
+    this.recorder.stop();
+    this.player.destroy();
+    try {
+      this.session?.close();
+    } catch {
+      // ignore
+    }
+    this.session = null;
+    this.callbacks.onStateChange("idle");
+  }
+}
