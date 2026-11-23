@@ -4,6 +4,7 @@ import { BlackboardLesson } from "./types";
 export interface SavedLesson extends BlackboardLesson {
   savedAt: number;
   notebookId?: string;
+  audioPath?: string;
 }
 
 const SAVED_LESSONS_STORAGE_KEY = "blaqbrd_saved_lessons_v1";
@@ -82,6 +83,10 @@ function writeSavedLessons(lessons: SavedLesson[]): void {
 export function addSavedLesson(lesson: SavedLesson): void {
   const prev = getSavedLessonsSnapshot();
   writeSavedLessons([lesson, ...prev.filter((l) => l.id !== lesson.id)]);
+}
+
+export function replaceSavedLessons(lessons: SavedLesson[]): void {
+  writeSavedLessons(lessons);
 }
 
 export function deleteSavedLesson(id: string): void {
