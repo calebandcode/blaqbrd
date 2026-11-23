@@ -8,6 +8,11 @@ import {
   type FunctionDeclaration,
 } from "@google/genai";
 import { LiveAudioPlayer, LiveAudioRecorder } from "./liveAudio";
+import {
+  DEFAULT_TUTOR_PREFS,
+  TutorPreferences,
+  getPersonaInstruction,
+} from "./tutorPrefs";
 import { InkColor, LayoutColumn, MathBlock } from "./types";
 
 const VALID_COLORS = new Set<InkColor>(["white", "red", "yellow", "cyan", "green"]);
@@ -458,6 +463,12 @@ export class GeminiLiveTutor {
   private aiTurnActive = false;
   private aiSpeaking = false;
   private practiceMode = false;
+  private prefs: TutorPreferences = DEFAULT_TUTOR_PREFS;
+  private resumptionHandle: string | null = null;
+  private reconnecting = false;
+  private pendingGoAwayReconnect = false;
+  private reconnectAttempts = 0;
+  private recorderStarted = false;
 
   constructor(callbacks: LiveTutorCallbacks) {
     this.callbacks = callbacks;
@@ -499,105 +510,167 @@ export class GeminiLiveTutor {
     if (this.handAckTurn) {
       this.handAckTurn = false;
     }
+
+    if (this.pendingGoAwayReconnect && !this.closed && !this.reconnecting) {
+      this.pendingGoAwayReconnect = false;
+      void this.reconnectWithResumption();
+    }
+  }
+
+  private async openLiveWebSocket(handle?: string): Promise<Session> {
+    const tokenRes = await fetch("/api/live-token", { method: "POST" });
+    const tokenData = (await tokenRes.json()) as {
+      token?: string;
+      model?: string;
+      error?: string;
+    };
+
+    if (!tokenRes.ok || !tokenData.token) {
+      throw new Error(tokenData.error || "Could not create Live API token.");
+    }
+
+    const ai = new GoogleGenAI({
+      apiKey: tokenData.token,
+      apiVersion: "v1alpha",
+    });
+
+    const model = tokenData.model || "gemini-3.8-live";
+    const systemText = `${LIVE_SYSTEM_INSTRUCTION}\n\nTEACHING STYLE:\n${getPersonaInstruction(
+      this.prefs.persona
+    )}`;
+
+    return ai.live.connect({
+      model,
+      config: {
+        responseModalities: [Modality.AUDIO],
+        temperature: 0.4,
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: {
+              voiceName: this.prefs.voice,
+            },
+          },
+        },
+        contextWindowCompression: {
+          slidingWindow: {},
+        },
+        sessionResumption: handle ? { handle } : {},
+        outputAudioTranscription: {},
+        inputAudioTranscription: {},
+        systemInstruction: {
+          parts: [{ text: systemText }],
+        },
+        tools: [
+          {
+            functionDeclarations: [
+              DRAW_ON_BLACKBOARD_TOOL,
+              CLEAR_BLACKBOARD_TOOL,
+              PRESENT_PRACTICE_CHOICES_TOOL,
+            ],
+          },
+        ],
+      },
+      callbacks: {
+        onopen: () => {
+          if (!this.closed) {
+            this.reconnectAttempts = 0;
+            this.callbacks.onStateChange("connected");
+          }
+        },
+        onmessage: (message: LiveServerMessage) => {
+          this.handleServerMessage(message);
+        },
+        onerror: (ev: ErrorEvent) => {
+          if (!this.closed && !this.reconnecting) {
+            this.callbacks.onStateChange(
+              "error",
+              ev.message || "Live session connection error."
+            );
+          }
+        },
+        onclose: () => {
+          if (this.closed || this.reconnecting) return;
+          if (this.resumptionHandle && this.reconnectAttempts < 3) {
+            void this.reconnectWithResumption();
+          } else {
+            this.disconnect();
+          }
+        },
+      },
+    });
+  }
+
+  private async reconnectWithResumption(): Promise<void> {
+    if (this.closed || this.reconnecting || !this.resumptionHandle) return;
+    this.reconnecting = true;
+    this.reconnectAttempts += 1;
+    const oldSession = this.session;
+    const handle = this.resumptionHandle;
+
+    try {
+      this.callbacks.onTranscript("ai", "Refreshing live connection...");
+      const nextSession = await this.openLiveWebSocket(handle);
+      if (this.closed) {
+        nextSession.close();
+        return;
+      }
+      this.session = nextSession;
+      try {
+        oldSession?.close();
+      } catch {
+        // ignore
+      }
+    } catch {
+      if (!this.closed) {
+        this.callbacks.onStateChange(
+          "error",
+          "Live connection timed out. Please start a new session."
+        );
+        this.disconnect();
+      }
+    } finally {
+      this.reconnecting = false;
+    }
   }
 
   public async connect(
     initialPrompt?: string,
-    initialImageJpeg?: string
+    initialImageJpeg?: string,
+    prefs?: TutorPreferences
   ): Promise<void> {
     this.closed = false;
     this.aiTranscriptBuffer = "";
+    this.resumptionHandle = null;
+    this.reconnecting = false;
+    this.pendingGoAwayReconnect = false;
+    this.reconnectAttempts = 0;
+    this.prefs = prefs ?? DEFAULT_TUTOR_PREFS;
     this.callbacks.onStateChange("connecting");
 
     try {
-      const tokenRes = await fetch("/api/live-token", { method: "POST" });
-      const tokenData = (await tokenRes.json()) as {
-        token?: string;
-        model?: string;
-        error?: string;
-      };
+      this.session = await this.openLiveWebSocket();
 
-      if (!tokenRes.ok || !tokenData.token) {
-        throw new Error(tokenData.error || "Could not create Live API token.");
-      }
-
-      const ai = new GoogleGenAI({
-        apiKey: tokenData.token,
-        apiVersion: "v1alpha",
-      });
-
-      const model = tokenData.model || "gemini-3.8-live";
-
-      this.session = await ai.live.connect({
-        model,
-        config: {
-          responseModalities: [Modality.AUDIO],
-          temperature: 0.4,
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: {
-                voiceName: "Kore",
-              },
-            },
-          },
-          outputAudioTranscription: {},
-          inputAudioTranscription: {},
-          systemInstruction: {
-            parts: [{ text: LIVE_SYSTEM_INSTRUCTION }],
-          },
-          tools: [
-            {
-              functionDeclarations: [
-                DRAW_ON_BLACKBOARD_TOOL,
-                CLEAR_BLACKBOARD_TOOL,
-                PRESENT_PRACTICE_CHOICES_TOOL,
-              ],
-            },
-          ],
-        },
-        callbacks: {
-          onopen: () => {
-            if (!this.closed) {
-              this.callbacks.onStateChange("connected");
+      // Start streaming 16kHz PCM microphone input once per tutor lifecycle
+      if (!this.recorderStarted) {
+        try {
+          await this.recorder.start((pcmBase64) => {
+            if (this.session && !this.closed && !this.reconnecting) {
+              this.session.sendRealtimeInput({
+                audio: {
+                  data: pcmBase64,
+                  mimeType: "audio/pcm;rate=16000",
+                },
+              });
             }
-          },
-          onmessage: (message: LiveServerMessage) => {
-            this.handleServerMessage(message);
-          },
-          onerror: (ev: ErrorEvent) => {
-            if (!this.closed) {
-              this.callbacks.onStateChange(
-                "error",
-                ev.message || "Live session connection error."
-              );
-            }
-          },
-          onclose: () => {
-            if (!this.closed) {
-              this.disconnect();
-            }
-          },
-        },
-      });
-
-      // Start streaming 16kHz PCM microphone input
-      try {
-        await this.recorder.start((pcmBase64) => {
-          if (this.session && !this.closed) {
-            this.session.sendRealtimeInput({
-              audio: {
-                data: pcmBase64,
-                mimeType: "audio/pcm;rate=16000",
-              },
-            });
-          }
-        });
-      } catch {
-        // Allow session to continue via text/board if microphone permission is denied
-        this.callbacks.onTranscript(
-          "ai",
-          "Microphone unavailable — you can still type or raise your hand to ask questions."
-        );
+          });
+          this.recorderStarted = true;
+        } catch {
+          // Allow session to continue via text/board if microphone permission is denied
+          this.callbacks.onTranscript(
+            "ai",
+            "Microphone unavailable — you can still type or raise your hand to ask questions."
+          );
+        }
       }
 
       if (initialImageJpeg) {
@@ -619,6 +692,23 @@ export class GeminiLiveTutor {
 
   private handleServerMessage(message: LiveServerMessage) {
     if (this.closed) return;
+
+    // Track latest session resumption handle for seamless long-session reconnects
+    if (
+      message.sessionResumptionUpdate?.resumable &&
+      message.sessionResumptionUpdate.newHandle
+    ) {
+      this.resumptionHandle = message.sessionResumptionUpdate.newHandle;
+    }
+
+    // Handle proactive GoAway signal (~10 min connection limit) without dropping the lesson
+    if (message.goAway && this.resumptionHandle && !this.reconnecting) {
+      if (this.aiSpeaking) {
+        this.pendingGoAwayReconnect = true;
+      } else {
+        void this.reconnectWithResumption();
+      }
+    }
 
     const content = message.serverContent;
     if (content) {
@@ -822,6 +912,10 @@ export class GeminiLiveTutor {
 
   public disconnect() {
     this.closed = true;
+    this.reconnecting = false;
+    this.pendingGoAwayReconnect = false;
+    this.resumptionHandle = null;
+    this.recorderStarted = false;
     this.recorder.stop();
     this.player.destroy();
     try {
