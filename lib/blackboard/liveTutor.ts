@@ -539,7 +539,9 @@ export class GeminiLiveTutor {
       this.prefs.persona
     )}`;
 
-    return ai.live.connect({
+    const socketRef: { session: Session | null } = { session: null };
+
+    const session = await ai.live.connect({
       model,
       config: {
         responseModalities: [Modality.AUDIO],
@@ -578,9 +580,15 @@ export class GeminiLiveTutor {
           }
         },
         onmessage: (message: LiveServerMessage) => {
+          if (socketRef.session && this.session && this.session !== socketRef.session) {
+            return;
+          }
           this.handleServerMessage(message);
         },
         onerror: (ev: ErrorEvent) => {
+          if (socketRef.session && this.session && this.session !== socketRef.session) {
+            return;
+          }
           if (!this.closed && !this.reconnecting) {
             this.callbacks.onStateChange(
               "error",
@@ -589,8 +597,11 @@ export class GeminiLiveTutor {
           }
         },
         onclose: () => {
+          if (socketRef.session && this.session && this.session !== socketRef.session) {
+            return;
+          }
           if (this.closed || this.reconnecting) return;
-          if (this.resumptionHandle && this.reconnectAttempts < 3) {
+          if (this.reconnectAttempts < 3) {
             void this.reconnectWithResumption();
           } else {
             this.disconnect();
@@ -598,18 +609,29 @@ export class GeminiLiveTutor {
         },
       },
     });
+
+    socketRef.session = session;
+    return session;
   }
 
   private async reconnectWithResumption(): Promise<void> {
-    if (this.closed || this.reconnecting || !this.resumptionHandle) return;
+    if (this.closed || this.reconnecting) return;
     this.reconnecting = true;
     this.reconnectAttempts += 1;
     const oldSession = this.session;
-    const handle = this.resumptionHandle;
+    const handle = this.resumptionHandle ?? undefined;
 
     try {
       this.callbacks.onTranscript("ai", "Refreshing live connection...");
-      const nextSession = await this.openLiveWebSocket(handle);
+      let nextSession: Session;
+      try {
+        nextSession = await this.openLiveWebSocket(handle);
+      } catch {
+        // If the resumption handle expired or was rejected, fall back to a fresh socket
+        this.resumptionHandle = null;
+        nextSession = await this.openLiveWebSocket(undefined);
+      }
+
       if (this.closed) {
         nextSession.close();
         return;
@@ -620,12 +642,13 @@ export class GeminiLiveTutor {
       } catch {
         // ignore
       }
-    } catch {
+    } catch (err) {
       if (!this.closed) {
-        this.callbacks.onStateChange(
-          "error",
-          "Live connection timed out. Please start a new session."
-        );
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : "Live connection dropped. Please start a new session.";
+        this.callbacks.onStateChange("error", msg);
         this.disconnect();
       }
     } finally {
