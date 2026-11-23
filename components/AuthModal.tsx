@@ -19,6 +19,7 @@ export default function AuthModal({
   const [mode, setMode] = useState<"signin" | "signup">(initialMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmedAdult, setConfirmedAdult] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
@@ -27,6 +28,10 @@ export default function AuthModal({
 
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (mode === "signup" && !confirmedAdult) {
+      setError("Please confirm you are 18 or older to create an account.");
+      return;
+    }
     const supabase = getSupabaseBrowserClient();
     if (!supabase) {
       setError("Supabase is not configured.");
@@ -74,6 +79,10 @@ export default function AuthModal({
   };
 
   const handleGoogleAuth = async () => {
+    if (mode === "signup" && !confirmedAdult) {
+      setError("Please confirm you are 18 or older to create an account.");
+      return;
+    }
     const supabase = getSupabaseBrowserClient();
     if (!supabase) {
       setError("Supabase is not configured.");
@@ -171,6 +180,24 @@ export default function AuthModal({
             placeholder="Password (min 6 characters)"
             className="w-full rounded-xl border border-zinc-800 bg-zinc-900/90 px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:border-zinc-600 focus:outline-none"
           />
+
+          {mode === "signup" && (
+            <label className="flex cursor-pointer items-start gap-2.5 px-0.5 text-xs text-zinc-400">
+              <input
+                type="checkbox"
+                checked={confirmedAdult}
+                onChange={(e) => {
+                  setConfirmedAdult(e.target.checked);
+                  if (e.target.checked) setError(null);
+                }}
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 cursor-pointer accent-white"
+              />
+              <span>
+                I confirm that I am 18 years or older and eligible to create a
+                blaqbrd account.
+              </span>
+            </label>
+          )}
 
           {error && (
             <p className="rounded-xl border border-red-500/30 bg-red-950/40 px-3 py-2 text-xs text-red-300">

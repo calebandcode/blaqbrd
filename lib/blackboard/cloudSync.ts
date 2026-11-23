@@ -18,7 +18,7 @@ import { LessonStep } from "./types";
 export const PLAN_LIMIT_SECONDS = {
   guest: 5 * 60, // 5 min guest hackathon trial
   free: 15 * 60, // 15 min / month
-  pro: 300 * 60, // 300 min / month
+  pro: 200 * 60, // 200 min / month ($19/mo)
 } as const;
 
 export interface UserProfile {

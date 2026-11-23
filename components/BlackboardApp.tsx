@@ -174,6 +174,8 @@ export default function BlackboardApp() {
     null
   );
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [upgradingPro, setUpgradingPro] = useState(false);
+  const [checkoutSuccessToast, setCheckoutSuccessToast] = useState(false);
   const authUserIdRef = useRef<string | null>(null);
   const liveConnectedAtRef = useRef<number | null>(null);
   const [openNotebookId, setOpenNotebookId] = useState<string | null>(null);
@@ -369,6 +371,48 @@ export default function BlackboardApp() {
       active = false;
       subscription.unsubscribe();
     };
+  }, []);
+
+  // Show welcome toast when returning from Polar Checkout (?checkout=success)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("checkout") !== "success") return;
+
+    params.delete("checkout");
+    const nextUrl =
+      window.location.pathname +
+      (params.toString() ? `?${params.toString()}` : "");
+    window.history.replaceState({}, "", nextUrl);
+
+    const showId = window.setTimeout(() => setCheckoutSuccessToast(true), 0);
+    const hideId = window.setTimeout(() => setCheckoutSuccessToast(false), 6000);
+    return () => {
+      window.clearTimeout(showId);
+      window.clearTimeout(hideId);
+    };
+  }, []);
+
+  const handleUpgradePro = useCallback(async () => {
+    if (!authUserIdRef.current) {
+      setAuthModalMode("signup");
+      return;
+    }
+    setUpgradingPro(true);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/checkout/polar", { method: "POST" });
+      const data = (await res.json()) as { url?: string; error?: string };
+      if (!res.ok || !data.url) {
+        setErrorMsg(data.error || "Could not open checkout.");
+        return;
+      }
+      window.location.href = data.url;
+    } catch {
+      setErrorMsg("Network error starting checkout.");
+    } finally {
+      setUpgradingPro(false);
+    }
   }, []);
 
   // Server-side live usage heartbeat (logs every 30s while connected)
@@ -1664,6 +1708,8 @@ export default function BlackboardApp() {
               void updateCloudTutorPrefs(authUserIdRef.current, { persona });
             }
           }}
+          onUpgradePro={handleUpgradePro}
+          upgradingPro={upgradingPro}
           onSignOut={async () => {
             const supabase = getSupabaseBrowserClient();
             if (supabase) await supabase.auth.signOut();
@@ -2217,10 +2263,36 @@ export default function BlackboardApp() {
         </>
       )}
 
+      {/* Polar Checkout Success Toast */}
+      {checkoutSuccessToast && (
+        <div className="fixed left-1/2 top-5 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full border border-zinc-700 bg-zinc-950/95 px-5 py-2.5 text-xs text-white shadow-xl backdrop-blur-md">
+          <span>
+            Welcome to blaqbrd Pro — 200 live tutor minutes/month unlocked!
+          </span>
+          <button
+            type="button"
+            onClick={() => setCheckoutSuccessToast(false)}
+            className="cursor-pointer text-zinc-400 hover:text-white"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* Error Banner */}
       {errorMsg && (
         <div className="fixed left-1/2 top-5 z-40 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-red-500/40 bg-red-950/95 px-4 py-2 text-xs text-red-200 shadow-lg backdrop-blur-md">
           <span>{errorMsg}</span>
+          {errorMsg.includes("Upgrade to Pro") && (
+            <button
+              type="button"
+              disabled={upgradingPro}
+              onClick={() => void handleUpgradePro()}
+              className="shrink-0 cursor-pointer rounded-full bg-white px-3 py-1 text-[11px] font-medium text-black transition hover:bg-zinc-200 disabled:opacity-50"
+            >
+              {upgradingPro ? "Opening..." : "Upgrade"}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setErrorMsg(null)}

@@ -123,6 +123,8 @@ interface SettingsScreenProps {
   tutorPrefs: TutorPreferences;
   onChangeVoice: (voice: TutorVoiceName) => void;
   onChangePersona: (persona: TutorPersonaId) => void;
+  onUpgradePro: () => Promise<void>;
+  upgradingPro?: boolean;
   onSignOut: () => Promise<void>;
   onClose: () => void;
 }
@@ -133,6 +135,8 @@ export default function SettingsScreen({
   tutorPrefs,
   onChangeVoice,
   onChangePersona,
+  onUpgradePro,
+  upgradingPro = false,
   onSignOut,
   onClose,
 }: SettingsScreenProps) {
@@ -237,18 +241,30 @@ export default function SettingsScreen({
               </span>
             </div>
 
-            <div className="flex items-center justify-between gap-4 px-5 py-4">
+            <div className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="text-sm font-medium text-zinc-100">Current plan</p>
                 <p className="mt-0.5 text-xs text-zinc-500">
                   {userProfile?.plan === "pro"
-                    ? "300 live tutor minutes/month & unlimited notebooks."
-                    : "15 free live tutor minutes/month & cloud sync."}
+                    ? "200 live tutor minutes/month & unlimited notebooks."
+                    : "15 free live tutor minutes/month. Upgrade to Pro ($19/mo) for 200 min/month."}
                 </p>
               </div>
-              <span className="shrink-0 rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1 font-mono text-xs uppercase text-zinc-200">
-                {userProfile?.plan ?? "free"}
-              </span>
+              <div className="flex shrink-0 items-center gap-2.5">
+                <span className="rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1 font-mono text-xs uppercase text-zinc-200">
+                  {userProfile?.plan ?? "free"}
+                </span>
+                {userProfile?.plan !== "pro" && (
+                  <button
+                    type="button"
+                    disabled={upgradingPro}
+                    onClick={() => void onUpgradePro()}
+                    className="cursor-pointer rounded-full bg-white px-4 py-1.5 text-xs font-medium text-black transition hover:bg-zinc-200 disabled:opacity-50"
+                  >
+                    {upgradingPro ? "Opening..." : "Upgrade — $19/mo"}
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="px-5 py-4">

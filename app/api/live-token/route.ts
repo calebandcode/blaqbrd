@@ -57,8 +57,8 @@ export async function POST() {
               {
                 error:
                   plan === "free"
-                    ? "You've used your 15 free live tutor minutes this month. Upgrade to Pro for 300 min/month."
-                    : "You've reached your monthly Pro live tutor limit.",
+                    ? "You've used your 15 free live tutor minutes this month. Upgrade to Pro ($19/mo) for 200 min/month."
+                    : "You've reached your monthly Pro live tutor limit (200 min/month).",
                 code: "QUOTA_EXCEEDED",
               },
               { status: 402 }
