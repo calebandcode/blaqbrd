@@ -60,6 +60,14 @@ import {
   loadLessonAudio,
   saveLessonAudio,
 } from "@/lib/blackboard/lessonAudioStore";
+import {
+  TUTOR_PERSONAS,
+  TUTOR_VOICES,
+  getTutorPrefsServerSnapshot,
+  getTutorPrefsSnapshot,
+  subscribeTutorPrefs,
+  updateTutorPrefs,
+} from "@/lib/blackboard/tutorPrefs";
 
 const ExcalidrawBlackboard = dynamic(
   () => {
@@ -139,7 +147,14 @@ export default function BlackboardApp() {
     getSavedLessonsSnapshot,
     getSavedLessonsServerSnapshot
   );
+  const tutorPrefs = useSyncExternalStore(
+    subscribeTutorPrefs,
+    getTutorPrefsSnapshot,
+    getTutorPrefsServerSnapshot
+  );
   const [showAllRecent, setShowAllRecent] = useState(false);
+  const [showTutorSettings, setShowTutorSettings] = useState(false);
+  const [exportedPng, setExportedPng] = useState(false);
   const [openNotebookId, setOpenNotebookId] = useState<string | null>(null);
   const [notebookInput, setNotebookInput] = useState("");
   const [isExtractingWorksheet, setIsExtractingWorksheet] = useState(false);
@@ -449,7 +464,7 @@ export default function BlackboardApp() {
             }
           }
           if (state.isPlaying && audio.paused && state.currentTime < state.totalDuration - 100) {
-            void audio.play().catch(() => {});
+            void audio.play().catch(() => { });
           } else if (!state.isPlaying && !audio.paused) {
             audio.pause();
           }
@@ -482,7 +497,7 @@ export default function BlackboardApp() {
           audio.muted = !voiceEnabledRef.current;
           audio.playbackRate = SPEEDS[speedIdxRef.current];
           replayAudioRef.current = { audio, url };
-          void audio.play().catch(() => {});
+          void audio.play().catch(() => { });
         }
         runner.play();
       });
@@ -621,11 +636,11 @@ export default function BlackboardApp() {
             }
             const audioOffsetMs = liveAudioRecorderRef.current
               ? Math.max(
-                  0,
-                  Math.round(
-                    liveAudioRecorderRef.current.getElapsedMs() + (delayMs ?? 0)
-                  )
+                0,
+                Math.round(
+                  liveAudioRecorderRef.current.getElapsedMs() + (delayMs ?? 0)
                 )
+              )
               : undefined;
             rec.steps.push({
               id: `step-${rec.steps.length + 1}`,
@@ -740,9 +755,10 @@ export default function BlackboardApp() {
       audioRec.start(tutor.getAudioStream());
       liveAudioRecorderRef.current = audioRec;
 
-      await tutor.connect(initialPrompt, initialImageJpeg);
+      setShowTutorSettings(false);
+      await tutor.connect(initialPrompt, initialImageJpeg, tutorPrefs);
     },
-    [flushLiveRecording, getNarrator, pushCompiledToExcalidraw, voiceEnabled]
+    [flushLiveRecording, getNarrator, pushCompiledToExcalidraw, tutorPrefs, voiceEnabled]
   );
 
   const startDemoLesson = useCallback(
@@ -923,6 +939,52 @@ export default function BlackboardApp() {
       return undefined;
     }
   }, []);
+
+  // Export the current pure-black blackboard (AI math + user chalk) as a crisp PNG cheat sheet
+  const handleExportBoardPng = useCallback(async () => {
+    try {
+      const api = excalidrawApiRef.current;
+      if (!api) return;
+      const allElements = api
+        .getSceneElements()
+        .filter((el) => !el.isDeleted);
+      if (allElements.length === 0) {
+        setErrorMsg("Nothing on the blackboard to export yet.");
+        return;
+      }
+      const { exportToBlob } = await import("@excalidraw/excalidraw");
+      const blob = await exportToBlob({
+        elements: allElements,
+        appState: {
+          ...api.getAppState(),
+          exportBackground: true,
+          viewBackgroundColor: "#000000",
+        },
+        files: api.getFiles(),
+        mimeType: "image/png",
+        exportPadding: 48,
+      });
+      const rawName =
+        lesson?.title || liveRecordingRef.current?.title || "blackboard";
+      const slug = rawName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .slice(0, 48);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `blaqbrd-${slug || "notes"}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setExportedPng(true);
+      window.setTimeout(() => setExportedPng(false), 1600);
+    } catch {
+      setErrorMsg("Could not export blackboard PNG.");
+    }
+  }, [lesson]);
 
   // Auto-stream a board snapshot to Gemini Live ~700ms after the user finishes drawing/circling
   // so they can just circle something and ask out loud with their voice!
@@ -1360,6 +1422,107 @@ export default function BlackboardApp() {
         </div>
       )}
 
+      {/* Top-right Voice & Tutor Persona Picker (Welcome + Open Notebook screens) */}
+      {!isSessionActive && (
+        <div className="fixed right-5 top-5 z-30">
+          <button
+            type="button"
+            onClick={() => setShowTutorSettings((v) => !v)}
+            title={`Tutor settings (${tutorPrefs.voice} · ${TUTOR_PERSONAS.find((p) => p.id === tutorPrefs.persona)?.label ??
+              "Step-by-Step"
+              })`}
+            aria-label="Tutor settings"
+            className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border backdrop-blur-md transition ${showTutorSettings
+              ? "border-white bg-white text-black"
+              : "border-zinc-800/90 bg-zinc-900/90 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-800 hover:text-white"
+              }`}
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
+
+          {showTutorSettings && (
+            <>
+              <div
+                className="fixed inset-0 z-30"
+                onClick={() => setShowTutorSettings(false)}
+              />
+              <div className="absolute right-0 z-40 mt-2 w-72 rounded-2xl border border-zinc-800 bg-zinc-950/95 p-3.5 text-left shadow-[0_16px_48px_rgba(0,0,0,0.9)] backdrop-blur-md">
+                <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                  Tutor Voice
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {TUTOR_VOICES.map((v) => {
+                    const active = tutorPrefs.voice === v.id;
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => updateTutorPrefs({ voice: v.id })}
+                        className={`flex cursor-pointer flex-col rounded-xl border px-2.5 py-1.5 text-left transition ${active
+                          ? "border-white bg-white text-black"
+                          : "border-zinc-800 bg-zinc-900/80 text-zinc-200 hover:border-zinc-700 hover:bg-zinc-900"
+                          }`}
+                      >
+                        <span className="text-xs font-semibold">{v.label}</span>
+                        <span
+                          className={`text-[10px] ${active ? "text-zinc-700" : "text-zinc-500"
+                            }`}
+                        >
+                          {v.tagline}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <p className="mb-2 mt-3.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                  Teaching Style
+                </p>
+                <div className="flex flex-col gap-1.5">
+                  {TUTOR_PERSONAS.map((p) => {
+                    const active = tutorPrefs.persona === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => updateTutorPrefs({ persona: p.id })}
+                        className={`flex cursor-pointer items-center justify-between rounded-xl border px-3 py-2 text-left transition ${active
+                          ? "border-white bg-white text-black"
+                          : "border-zinc-800 bg-zinc-900/80 text-zinc-200 hover:border-zinc-700 hover:bg-zinc-900"
+                          }`}
+                      >
+                        <div>
+                          <p className="text-xs font-semibold">{p.label}</p>
+                          <p
+                            className={`text-[10px] ${active ? "text-zinc-700" : "text-zinc-500"
+                              }`}
+                          >
+                            {p.tagline}
+                          </p>
+                        </div>
+                        {active && <span className="text-xs font-bold">✓</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
       {/* Open Worksheet Notebook — Centered Workspace matching Welcome Screen rhythm */}
       {!isSessionActive && openNotebook && (
         <>
@@ -1375,8 +1538,8 @@ export default function BlackboardApp() {
             ←
           </button>
 
-          <main className="fixed inset-0 z-20 flex flex-col items-center justify-center overflow-y-auto bg-black px-6 py-16">
-            <div className="flex w-full max-w-2xl flex-col items-center text-center">
+          <main className="blaqbrd-scroll fixed inset-0 z-20 flex flex-col items-center overflow-y-auto bg-black px-6 py-14">
+            <div className="my-auto flex w-full max-w-2xl flex-col items-center text-center">
               {/* Centered Title (matches Welcome Screen header) */}
               <h1 className="font-excalifont text-3xl leading-tight tracking-wide text-white sm:text-4xl">
                 {openNotebook.title}
@@ -1586,8 +1749,8 @@ export default function BlackboardApp() {
 
       {!isSessionActive && !openNotebook && (
         <>
-          <main className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center overflow-y-auto px-6 py-16">
-            <div className="pointer-events-auto flex w-full max-w-2xl flex-col items-center text-center">
+          <main className="blaqbrd-scroll fixed inset-0 z-20 flex flex-col items-center overflow-y-auto px-6 py-14">
+            <div className="my-auto flex w-full max-w-2xl flex-col items-center text-center">
               {/* Brand Mark */}
               <div className="flex items-center gap-3">
                 <svg
@@ -2395,6 +2558,36 @@ export default function BlackboardApp() {
                   }`}
               >
                 ✎
+              </button>
+
+              {/* Export Board as PNG Cheat Sheet */}
+              <button
+                type="button"
+                onClick={() => void handleExportBoardPng()}
+                title="Download blackboard cheat sheet (.png)"
+                className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition sm:h-10 sm:w-10 ${exportedPng
+                  ? "bg-white text-black"
+                  : "bg-zinc-800/90 text-zinc-200 hover:bg-zinc-700 hover:text-white"
+                  }`}
+              >
+                {exportedPng ? (
+                  <span className="text-xs font-bold">✓</span>
+                ) : (
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                )}
               </button>
 
               {/* Record & Export Lesson Video (.webm) */}
