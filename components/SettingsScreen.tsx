@@ -144,7 +144,11 @@ export default function SettingsScreen({
 
   const limitSec = userProfile?.monthlyLimitSeconds ?? 15 * 60;
   const usedSec = userProfile?.monthlyLiveSecondsUsed ?? 0;
-  const remainingMin = Math.max(0, Math.ceil((limitSec - usedSec) / 60));
+  const remainingSec = Math.max(0, limitSec - usedSec);
+  const remMin = Math.floor(remainingSec / 60);
+  const remRemSec = remainingSec % 60;
+  const remainingLabel =
+    remRemSec === 0 ? `${remMin}m` : `${remMin}m ${remRemSec}s`;
   const totalMin = Math.round(limitSec / 60);
   const usedPct = Math.min(
     100,
@@ -273,7 +277,7 @@ export default function SettingsScreen({
                   Live tutor minutes
                 </p>
                 <span className="font-mono text-xs text-zinc-300">
-                  {remainingMin} / {totalMin} min left
+                  {remainingLabel} / {totalMin}m left
                 </span>
               </div>
               <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-900">

@@ -33,6 +33,7 @@ import { VoiceNarrator } from "@/lib/blackboard/voiceNarrator";
 import {
   GeminiLiveTutor,
   LiveConnectionState,
+  LiveLessonPlan,
   PracticeChoice,
   PracticeQuiz,
 } from "@/lib/blackboard/liveTutor";
@@ -71,6 +72,7 @@ import {
   deleteCloudNotebook,
   deleteCloudSavedLesson,
   downloadCloudLessonAudio,
+  fetchCloudProfile,
   syncFromCloud,
   updateCloudTutorPrefs,
   uploadCloudLessonAudio,
@@ -202,6 +204,8 @@ export default function BlackboardApp() {
   const [practiceSolved, setPracticeSolved] = useState(false);
   const [isRequestingPractice, setIsRequestingPractice] = useState(false);
   const [aiSpeaking, setAiSpeaking] = useState(false);
+  const [livePlan, setLivePlan] = useState<LiveLessonPlan | null>(null);
+  const [planExpanded, setPlanExpanded] = useState(false);
 
   const excalidrawApiRef = useRef<ExcalidrawImperativeAPI | null>(null);
   const runnerRef = useRef<LessonAnimationRunner | null>(null);
@@ -427,6 +431,7 @@ export default function BlackboardApp() {
       });
       const data = (await res.json()) as {
         ok?: boolean;
+        plan?: "free" | "pro";
         monthlyLiveSecondsUsed?: number;
         monthlyLimitSeconds?: number;
       };
@@ -435,17 +440,29 @@ export default function BlackboardApp() {
           prev
             ? {
                 ...prev,
+                plan: data.plan ?? prev.plan,
                 monthlyLiveSecondsUsed: data.monthlyLiveSecondsUsed!,
                 monthlyLimitSeconds:
                   data.monthlyLimitSeconds ?? prev.monthlyLimitSeconds,
               }
-            : prev
+            : authUserIdRef.current
+            ? {
+                id: authUserIdRef.current,
+                email: "",
+                plan: data.plan ?? "free",
+                voice: tutorPrefs.voice,
+                persona: tutorPrefs.persona,
+                monthlyLiveSecondsUsed: data.monthlyLiveSecondsUsed!,
+                monthlyLimitSeconds: data.monthlyLimitSeconds ?? 15 * 60,
+                usageResetAt: new Date().toISOString(),
+              }
+            : null
         );
       }
     } catch {
       // ignore usage network errors
     }
-  }, []);
+  }, [tutorPrefs.persona, tutorPrefs.voice]);
 
   useEffect(() => {
     if (liveState !== "connected") {
@@ -464,10 +481,24 @@ export default function BlackboardApp() {
       const elapsed = (now - liveConnectedAtRef.current) / 1000;
       liveConnectedAtRef.current = now;
       void reportLiveUsage(elapsed);
-    }, 30_000);
+    }, 15_000);
+
+    const onBeforeUnload = () => {
+      if (liveConnectedAtRef.current === null || !authUserIdRef.current) return;
+      const elapsed = Math.round((Date.now() - liveConnectedAtRef.current) / 1000);
+      liveConnectedAtRef.current = null;
+      if (elapsed > 0 && typeof navigator.sendBeacon === "function") {
+        const blob = new Blob([JSON.stringify({ seconds: elapsed })], {
+          type: "application/json",
+        });
+        navigator.sendBeacon("/api/usage", blob);
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
 
     return () => {
       window.clearInterval(id);
+      window.removeEventListener("beforeunload", onBeforeUnload);
     };
   }, [liveState, reportLiveUsage]);
 
@@ -931,6 +962,10 @@ export default function BlackboardApp() {
           setPracticeSolved(false);
           setIsRequestingPractice(false);
         },
+        onLessonPlan: (plan) => {
+          setLivePlan(plan);
+          if (!plan) setPlanExpanded(false);
+        },
         onAiSpeakingChange: (speaking) => {
           setAiSpeaking(speaking);
         },
@@ -970,6 +1005,8 @@ export default function BlackboardApp() {
       setPracticeSolved(false);
       setIsRequestingPractice(false);
       setAiSpeaking(false);
+      setLivePlan(null);
+      setPlanExpanded(false);
       setErrorMsg(null);
       const api = excalidrawApiRef.current;
       if (api) {
@@ -1009,6 +1046,8 @@ export default function BlackboardApp() {
     setPracticeSolved(false);
     setIsRequestingPractice(false);
     setAiSpeaking(false);
+    setLivePlan(null);
+    setPlanExpanded(false);
     setMicMuted(false);
     setErrorMsg(null);
 
@@ -1204,7 +1243,10 @@ export default function BlackboardApp() {
 
       const jpeg = await captureBoardJpeg();
       if (jpeg && liveTutorRef.current) {
-        liveTutorRef.current.sendBoardSnapshot(jpeg);
+        liveTutorRef.current.sendBoardSnapshot(
+          jpeg,
+          "I just circled or marked something on the blackboard. Look closely at my annotation and explain that exact part!"
+        );
         setBoardSharedToast(true);
         window.setTimeout(() => setBoardSharedToast(false), 1800);
       }
@@ -1546,6 +1588,60 @@ export default function BlackboardApp() {
         </div>
       )}
 
+      {/* Subtle Live Lesson Plan Progress Pill (top-left, collapsible) */}
+      {isLiveActive && livePlan && !showTools && (
+        <div className="fixed left-5 top-5 z-30 flex flex-col items-start">
+          <button
+            type="button"
+            onClick={() => setPlanExpanded((v) => !v)}
+            className="flex max-w-[280px] cursor-pointer items-center gap-2 rounded-full border border-zinc-800/90 bg-zinc-950/90 px-3 py-1.5 text-xs text-zinc-200 backdrop-blur-md transition hover:border-zinc-700 hover:text-white sm:max-w-sm"
+          >
+            <span className="shrink-0 font-mono text-[11px] text-zinc-400">
+              {Math.max(1, livePlan.currentStep)}/{livePlan.steps.length}
+            </span>
+            <span className="truncate font-medium">
+              {livePlan.steps[Math.max(0, livePlan.currentStep - 1)] ??
+                livePlan.title}
+            </span>
+            <span className="shrink-0 text-[10px] text-zinc-500">
+              {planExpanded ? "▴" : "▾"}
+            </span>
+          </button>
+
+          {planExpanded && (
+            <div className="mt-2 w-72 rounded-2xl border border-zinc-800/90 bg-zinc-950/95 p-3 text-left shadow-[0_12px_36px_rgba(0,0,0,0.85)] backdrop-blur-md">
+              <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                {livePlan.title}
+              </p>
+              <ol className="flex flex-col gap-1.5">
+                {livePlan.steps.map((stepText, idx) => {
+                  const num = idx + 1;
+                  const done = num < livePlan.currentStep;
+                  const active = num === Math.max(1, livePlan.currentStep);
+                  return (
+                    <li
+                      key={`${num}-${stepText}`}
+                      className={`flex items-start gap-2 text-xs ${
+                        active
+                          ? "text-white"
+                          : done
+                          ? "text-zinc-500"
+                          : "text-zinc-400"
+                      }`}
+                    >
+                      <span className="mt-0.5 shrink-0 font-mono text-[10px]">
+                        {done ? "✓" : active ? "●" : `${num}.`}
+                      </span>
+                      <span>{stepText}</span>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Compact Chalk Color & Pen Thickness Pill (replaces Excalidraw's bulky left panel) */}
       {isSessionActive && showTools && (
         <div className="pointer-events-auto fixed left-1/2 top-[70px] z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border border-zinc-800/90 bg-[#18181b]/95 px-3.5 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.75)] backdrop-blur-md">
@@ -1667,7 +1763,16 @@ export default function BlackboardApp() {
           ) : (
             <button
               type="button"
-              onClick={() => setShowTutorSettings(true)}
+              onClick={() => {
+                setShowTutorSettings(true);
+                if (authUser) {
+                  void fetchCloudProfile(authUser.id, authUser.email).then(
+                    (fresh) => {
+                      if (fresh) setUserProfile(fresh);
+                    }
+                  );
+                }
+              }}
               title="Settings"
               aria-label="Settings"
               className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-zinc-800/90 bg-zinc-900/90 text-zinc-300 backdrop-blur-md transition hover:border-zinc-700 hover:bg-zinc-800 hover:text-white"
@@ -1956,20 +2061,49 @@ export default function BlackboardApp() {
         <>
           <main className="blaqbrd-scroll fixed inset-0 z-20 flex flex-col items-center overflow-y-auto px-6 pt-24 pb-16">
             <div className="my-auto flex w-full max-w-2xl flex-col items-center text-center">
-              {/* Brand Mark */}
+              {/* Brand Mark — Bold Red Magic Wand with Math Sparkles (+, −, ×) */}
               <div className="flex items-center gap-3">
                 <svg
-                  width="36"
-                  height="36"
-                  viewBox="0 0 36 36"
+                  width="40"
+                  height="40"
+                  viewBox="0 0 38 38"
                   fill="none"
                   aria-hidden="true"
-                  className="text-red-500"
+                  className="-translate-y-1.5 text-red-500"
                 >
+                  {/* Thick diagonal magic wand body */}
                   <path
-                    d="M7 29L29 7M10 7L29 26"
+                    d="M6 32L27 11"
                     stroke="currentColor"
-                    strokeWidth="3.5"
+                    strokeWidth="5.2"
+                    strokeLinecap="round"
+                  />
+                  {/* Wand tip collar cutout */}
+                  <path
+                    d="M19.6 13.6L24.4 18.4"
+                    stroke="#000000"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                  />
+                  {/* Bold + math sparkle (top-left of tip) */}
+                  <path
+                    d="M12 6.5V13.5M8.5 10H15.5"
+                    stroke="currentColor"
+                    strokeWidth="2.8"
+                    strokeLinecap="round"
+                  />
+                  {/* Bold − math sparkle (right of tip) */}
+                  <path
+                    d="M26 23H33"
+                    stroke="currentColor"
+                    strokeWidth="2.8"
+                    strokeLinecap="round"
+                  />
+                  {/* Small × math sparkle (above tip) */}
+                  <path
+                    d="M22.2 3.7L25.8 7.3M25.8 3.7L22.2 7.3"
+                    stroke="currentColor"
+                    strokeWidth="2.4"
                     strokeLinecap="round"
                   />
                 </svg>

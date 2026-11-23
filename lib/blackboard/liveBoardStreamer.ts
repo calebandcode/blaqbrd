@@ -87,9 +87,9 @@ export class LiveBoardStreamer {
       this.setLayout(layout);
     }
 
-    const PEN_SPEED_PX_PER_SEC = 530;
-    const PIECE_GAP_MS = 40;
-    const BLOCK_GAP_MS = 195;
+    const PEN_SPEED_PX_PER_SEC = 490;
+    const PIECE_GAP_MS = 44;
+    const BLOCK_GAP_MS = 230;
 
     const clampedDelay = Math.max(40, Math.min(8000, delayMs));
     let t = Math.max(this.currentTime + clampedDelay, this.lastEndTime + 85);

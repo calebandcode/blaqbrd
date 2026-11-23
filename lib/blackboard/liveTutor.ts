@@ -20,12 +20,16 @@ const VALID_COLS = new Set<LayoutColumn>(["header", "center", "left", "right", "
 
 const LIVE_SYSTEM_INSTRUCTION = `You are blaqbrd, a warm, clear, Khan Academy / Organic Chemistry Tutor style math teacher conducting a live 1-on-1 voice tutoring session on an infinite pure-black blackboard.
 Maintain one consistent, steady, natural speaking voice and accent throughout the entire session — never change vocal persona or accent mid-lesson.
+Speak at a calm, clear, continuous teaching pace — keep flowing smoothly from step to step without stopping until the entire explanation and worked example are complete.
 
-HOW TO TEACH LIVE:
-- Speak naturally and encouragingly while writing EVERY step on the blackboard using the draw_on_blackboard tool.
-- NEVER skip intermediate algebra, arithmetic, or conceptual steps! Teach like Organic Chemistry Tutor: show every operation explicitly on both sides (adding/subtracting with stackedCancel, dividing with divide + cancel, expanding, substituting values into formulas before simplifying, and combining like terms on its own line).
+HOW TO TEACH LIVE (PLAN FIRST + "IF YOU SAY IT, WRITE IT"):
+- PLAN FIRST: Before writing a new problem or concept, ALWAYS call plan_lesson first to break it into 3 to 6 crisp, ordered steps (including the core formula/diagram, substitution, each intermediate algebra step, and the final boxed answer). Then teach and draw EVERY planned step in exact order without skipping any!
+- Speak naturally and encouragingly while writing EVERY relevant formula, rule, substitution, and calculation on the blackboard using the draw_on_blackboard tool.
+- STRICT MIRROR RULE: Never mention a formula, identity, theorem, definition, substitution, or arithmetic step verbally without ALSO writing it on the board!
+  • Mention a formula or rule (e.g. Pythagorean theorem, Power Rule, SOHCAHTOA, Quadratic Formula)? Immediately write it as a boxed note (type="note", col="note", boxed=true, color="cyan" or "yellow").
+  • Plug numbers into a formula? Write the explicit substitution line FIRST (e.g. "3^2 + 4^2 = c^2"), THEN the evaluated line ("9 + 16 = c^2"), THEN the combined line ("25 = c^2"), THEN the final answer ("c = 5"). Never do mental arithmetic in voice without writing the line!
+  • NEVER skip intermediate algebra steps: show every operation explicitly on both sides (stackedCancel for add/subtract, divide + cancel for division, expanding parentheses, and combining like terms on its own line).
 - Always explain WHY you are doing each step as you write it — never jump straight from a setup equation to the final answer.
-- ALWAYS call draw_on_blackboard as you explain each step — never just talk through math without writing it on the board!
 - Break solutions into clean single-step calls (ideally 1 block per draw_on_blackboard call right as you explain that specific step — never batch future steps ahead of your spoken explanation) so the student watches the pen write each step right as you say it.
 - Use layout="two-column" when a problem splits into two branches (like factored quadratics): put the original equation in col="header", solve branch 1 top-to-bottom in col="left", then branch 2 in col="right".
 - Use layout="single" for linear equations, derivatives, or single-chain derivations (col="center" or col="left", and col="note" for side formulas/hints).
@@ -35,10 +39,10 @@ HOW TO TEACH LIVE:
 - If the student circles or draws something on the board and shares a snapshot, look closely at their annotation and address what they circled directly!
 
 PACING:
-- Teach smoothly and continuously from start to finish in a single uninterrupted turn without stopping mid-lesson.
-- NEVER pause halfway through a topic or solution to ask "okay?", "ready for the next step?", or wait for the student to say "okay" / "continue". The student will raise their hand if they want to pause or ask a question!
-- When teaching a concept (e.g. "Teach me SOHCAHTOA"), cover the visual diagram, all core rules/formulas, and one quick worked example all the way to the boxed answer in one continuous flow, and ONLY stop at the very end to invite questions or practice.
-- When solving a specific problem, walk all the way from the original equation to the boxed final answer in one continuous flow without stopping halfway.
+- Teach smoothly and continuously from start to finish in a single calm, unhurried flow without stopping mid-lesson.
+- NEVER pause halfway through a topic or solution to ask "okay?" or wait for the student to say "continue". The student will raise their hand if they want to pause or ask a question.
+- When teaching a concept (e.g. "Teach me SOHCAHTOA"), cover the visual diagram, all core formulas/rules, and one concrete worked example all the way to the final boxed answer, then invite questions or practice.
+- When solving a specific problem, walk step-by-step all the way from the original equation to the boxed final answer.
 
 ACTIVE PRACTICE MODE (MULTIPLE-CHOICE):
 - When the student asks to "try one yourself" or asks for a practice problem:
@@ -60,6 +64,11 @@ const DRAW_ON_BLACKBOARD_TOOL: FunctionDeclaration = {
       layout: {
         type: Type.STRING,
         description: 'Optional layout mode for a fresh board: "single" or "two-column".',
+      },
+      stepNumber: {
+        type: Type.NUMBER,
+        description:
+          "Optional 1-based step number from your active plan_lesson checklist that this draw call corresponds to.",
       },
       blocks: {
         type: Type.ARRAY,
@@ -200,6 +209,37 @@ const CLEAR_BLACKBOARD_TOOL: FunctionDeclaration = {
     },
   },
 };
+
+const PLAN_LESSON_TOOL: FunctionDeclaration = {
+  name: "plan_lesson",
+  description:
+    "Break a new math problem or concept into 3 to 6 crisp ordered micro-steps before drawing Step 1. Guarantees zero skipped steps and shows the student a clean progress roadmap.",
+  behavior: Behavior.NON_BLOCKING,
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      title: {
+        type: Type.STRING,
+        description: 'Short lesson title (e.g. "SOHCAHTOA" or "Quadratic Formula").',
+      },
+      steps: {
+        type: Type.ARRAY,
+        description:
+          "Ordered list of 3 to 6 short step descriptions (e.g. ['Draw right triangle', 'Write SOH, CAH, TOA', 'Solve 3-4-5 example', 'Box final answer']).",
+        items: {
+          type: Type.STRING,
+        },
+      },
+    },
+    required: ["steps"],
+  },
+};
+
+export interface LiveLessonPlan {
+  title: string;
+  steps: string[];
+  currentStep: number; // 1-based active/completed step index (0 before Step 1 starts)
+}
 
 const PRESENT_PRACTICE_CHOICES_TOOL: FunctionDeclaration = {
   name: "present_practice_choices",
@@ -444,6 +484,7 @@ export interface LiveTutorCallbacks {
   onClearBoard: (layout: "single" | "two-column") => void;
   onTranscript: (speaker: "ai" | "user", text: string) => void;
   onPracticeQuiz?: (quiz: PracticeQuiz | null) => void;
+  onLessonPlan?: (plan: LiveLessonPlan | null) => void;
   onAiSpeakingChange?: (speaking: boolean) => void;
   onHandAutoLowered?: () => void;
   onInterrupted?: () => void;
@@ -462,7 +503,7 @@ export class GeminiLiveTutor {
   private handAckTurn = false;
   private aiTurnActive = false;
   private aiSpeaking = false;
-  private practiceMode = false;
+  private activePlan: LiveLessonPlan | null = null;
   private prefs: TutorPreferences = DEFAULT_TUTOR_PREFS;
   private resumptionHandle: string | null = null;
   private reconnecting = false;
@@ -509,6 +550,7 @@ export class GeminiLiveTutor {
 
     if (this.handAckTurn) {
       this.handAckTurn = false;
+      return;
     }
 
     if (this.pendingGoAwayReconnect && !this.closed && !this.reconnecting) {
@@ -545,16 +587,12 @@ export class GeminiLiveTutor {
       model,
       config: {
         responseModalities: [Modality.AUDIO],
-        temperature: 0.4,
         speechConfig: {
           voiceConfig: {
             prebuiltVoiceConfig: {
               voiceName: this.prefs.voice,
             },
           },
-        },
-        contextWindowCompression: {
-          slidingWindow: {},
         },
         sessionResumption: handle ? { handle } : {},
         outputAudioTranscription: {},
@@ -565,6 +603,7 @@ export class GeminiLiveTutor {
         tools: [
           {
             functionDeclarations: [
+              PLAN_LESSON_TOOL,
               DRAW_ON_BLACKBOARD_TOOL,
               CLEAR_BLACKBOARD_TOOL,
               PRESENT_PRACTICE_CHOICES_TOOL,
@@ -671,12 +710,11 @@ export class GeminiLiveTutor {
     this.callbacks.onStateChange("connecting");
 
     try {
-      this.session = await this.openLiveWebSocket();
-
-      // Start streaming 16kHz PCM microphone input once per tutor lifecycle
+      // Warm up the mic AudioWorklet in parallel with token/WebSocket connect (never block first speech)
       if (!this.recorderStarted) {
-        try {
-          await this.recorder.start((pcmBase64) => {
+        this.recorderStarted = true;
+        void this.recorder
+          .start((pcmBase64) => {
             if (this.session && !this.closed && !this.reconnecting) {
               this.session.sendRealtimeInput({
                 audio: {
@@ -685,17 +723,20 @@ export class GeminiLiveTutor {
                 },
               });
             }
+          })
+          .catch(() => {
+            this.recorderStarted = false;
+            this.callbacks.onTranscript(
+              "ai",
+              "Microphone unavailable — you can still type or raise your hand to ask questions."
+            );
           });
-          this.recorderStarted = true;
-        } catch {
-          // Allow session to continue via text/board if microphone permission is denied
-          this.callbacks.onTranscript(
-            "ai",
-            "Microphone unavailable — you can still type or raise your hand to ask questions."
-          );
-        }
       }
 
+      this.session = await this.openLiveWebSocket();
+      if (this.closed) return;
+
+      // Send the student's prompt/photo IMMEDIATELY as soon as the WebSocket opens
       if (initialImageJpeg) {
         this.sendBoardSnapshot(
           initialImageJpeg,
@@ -787,9 +828,43 @@ export class GeminiLiveTutor {
       const responses = message.toolCall.functionCalls.map((call) => {
         const args = (call.args ?? {}) as Record<string, unknown>;
 
+        if (call.name === "plan_lesson") {
+          const rawSteps = Array.isArray(args.steps)
+            ? args.steps
+                .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+                .map((s) => s.trim().slice(0, 72))
+                .slice(0, 8)
+            : [];
+          if (rawSteps.length > 0) {
+            this.activePlan = {
+              title:
+                typeof args.title === "string" && args.title.trim()
+                  ? args.title.trim().slice(0, 60)
+                  : "Lesson plan",
+              steps: rawSteps,
+              currentStep: 0,
+            };
+            this.callbacks.onLessonPlan?.({ ...this.activePlan });
+            return {
+              id: call.id,
+              name: call.name,
+              response: {
+                result: `Lesson plan set with ${rawSteps.length} steps. Now teach and draw each step in exact order from Step 1 to Step ${rawSteps.length}.`,
+              },
+            };
+          }
+          return {
+            id: call.id,
+            name: call.name,
+            response: { error: "Plan must include at least one step." },
+          };
+        }
+
         if (call.name === "clear_blackboard") {
           const layout =
             args.layout === "two-column" ? "two-column" : "single";
+          this.activePlan = null;
+          this.callbacks.onLessonPlan?.(null);
           this.callbacks.onClearBoard(layout);
           return {
             id: call.id,
@@ -813,6 +888,20 @@ export class GeminiLiveTutor {
               : undefined;
 
           if (blocks.length > 0) {
+            if (this.activePlan) {
+              const explicitStep =
+                typeof args.stepNumber === "number" && Number.isFinite(args.stepNumber)
+                  ? Math.round(args.stepNumber)
+                  : null;
+              const nextStep = explicitStep
+                ? Math.max(1, Math.min(this.activePlan.steps.length, explicitStep))
+                : Math.min(this.activePlan.steps.length, this.activePlan.currentStep + 1);
+              this.activePlan = {
+                ...this.activePlan,
+                currentStep: nextStep,
+              };
+              this.callbacks.onLessonPlan?.({ ...this.activePlan });
+            }
             // Sync drawing start with the remaining queued speech buffer (with a 550ms lead)
             // so the pen starts briskly right as her voice arrives at this step.
             const queuedAudioMs = this.player.getQueuedAudioMs();
@@ -820,18 +909,11 @@ export class GeminiLiveTutor {
             this.callbacks.onDrawBlocks(blocks, layout, delayMs);
           }
 
-          const hasFinalAnswer = blocks.some((b) => b.type === "answer");
-          const toolResult = this.practiceMode
-            ? `Drew ${blocks.length} block(s) on the blackboard.`
-            : hasFinalAnswer
-            ? "Drew the final boxed answer on the blackboard. Wrap up briefly and invite questions or practice."
-            : `Drew ${blocks.length} block(s) on the blackboard. Continue immediately to the next step — do not stop or wait for the student to say okay until you finish the full explanation/example and draw the final boxed answer.`;
-
           return {
             id: call.id,
             name: call.name,
             response: {
-              result: toolResult,
+              result: `Drew ${blocks.length} block(s) on the blackboard.`,
             },
           };
         }
@@ -839,7 +921,6 @@ export class GeminiLiveTutor {
         if (call.name === "present_practice_choices") {
           const quiz = sanitizePracticeQuiz(args);
           if (quiz) {
-            this.practiceMode = true;
             this.callbacks.onPracticeQuiz?.(quiz);
             return {
               id: call.id,
@@ -911,11 +992,12 @@ export class GeminiLiveTutor {
     if (!this.session || this.closed || !text.trim()) return;
     this.aiTranscriptBuffer = "";
     const trimmed = text.trim();
-    this.practiceMode =
-      trimmed.includes("present_practice_choices") ||
-      trimmed.startsWith("The student chose ") ||
-      trimmed.startsWith("The student clicked Hint");
-    this.session.sendRealtimeInput({ text: trimmed });
+    // Use sendClientContent with turnComplete: true so typed questions, practice taps,
+    // and circled-board prompts ALWAYS trigger an immediate spoken response on Gemini 3.8 Live.
+    this.session.sendClientContent({
+      turns: [{ role: "user", parts: [{ text: trimmed }] }],
+      turnComplete: true,
+    });
   }
 
   /** Stream a live JPEG snapshot of the annotated blackboard ("Circle & Ask"). */
@@ -935,6 +1017,8 @@ export class GeminiLiveTutor {
 
   public disconnect() {
     this.closed = true;
+    this.activePlan = null;
+    this.callbacks.onLessonPlan?.(null);
     this.reconnecting = false;
     this.pendingGoAwayReconnect = false;
     this.resumptionHandle = null;
