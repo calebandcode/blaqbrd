@@ -61,13 +61,25 @@ import {
   saveLessonAudio,
 } from "@/lib/blackboard/lessonAudioStore";
 import {
-  TUTOR_PERSONAS,
-  TUTOR_VOICES,
   getTutorPrefsServerSnapshot,
   getTutorPrefsSnapshot,
   subscribeTutorPrefs,
   updateTutorPrefs,
 } from "@/lib/blackboard/tutorPrefs";
+import {
+  UserProfile,
+  deleteCloudNotebook,
+  deleteCloudSavedLesson,
+  downloadCloudLessonAudio,
+  syncFromCloud,
+  updateCloudTutorPrefs,
+  uploadCloudLessonAudio,
+  upsertCloudNotebook,
+  upsertCloudSavedLesson,
+} from "@/lib/blackboard/cloudSync";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import AuthModal from "./AuthModal";
+import SettingsScreen from "./SettingsScreen";
 
 const ExcalidrawBlackboard = dynamic(
   () => {
@@ -155,6 +167,15 @@ export default function BlackboardApp() {
   const [showAllRecent, setShowAllRecent] = useState(false);
   const [showTutorSettings, setShowTutorSettings] = useState(false);
   const [exportedPng, setExportedPng] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<"signin" | "signup" | null>(
+    null
+  );
+  const [authUser, setAuthUser] = useState<{ id: string; email: string } | null>(
+    null
+  );
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const authUserIdRef = useRef<string | null>(null);
+  const liveConnectedAtRef = useRef<number | null>(null);
   const [openNotebookId, setOpenNotebookId] = useState<string | null>(null);
   const [notebookInput, setNotebookInput] = useState("");
   const [isExtractingWorksheet, setIsExtractingWorksheet] = useState(false);
@@ -248,15 +269,33 @@ export default function BlackboardApp() {
     };
     addSavedLesson(saved);
 
+    const uid = authUserIdRef.current;
+    if (uid) {
+      void upsertCloudSavedLesson(uid, saved);
+    }
+
     if (audioRec) {
-      void audioRec.stop().then(({ blob, durationMs }) => {
+      void audioRec.stop().then(async ({ blob, durationMs }) => {
         if (blob && blob.size > 0) {
           void saveLessonAudio(saved.id, blob);
-          if (durationMs > 0) {
-            addSavedLesson({
-              ...saved,
-              audioDurationMs: Math.max(durationMs, 1000),
-            });
+          let audioPath: string | undefined;
+          if (uid) {
+            const uploadedPath = await uploadCloudLessonAudio(
+              uid,
+              saved.id,
+              blob
+            );
+            if (uploadedPath) audioPath = uploadedPath;
+          }
+          const updatedSaved: SavedLesson = {
+            ...saved,
+            audioDurationMs:
+              durationMs > 0 ? Math.max(durationMs, 1000) : saved.audioDurationMs,
+            ...(audioPath ? { audioPath } : {}),
+          };
+          addSavedLesson(updatedSaved);
+          if (uid) {
+            void upsertCloudSavedLesson(uid, updatedSaved);
           }
         }
       });
@@ -290,6 +329,103 @@ export default function BlackboardApp() {
       liveStreamerRef.current?.stop();
     };
   }, []);
+
+  // Supabase Auth session listener & initial cloud hydration
+  useEffect(() => {
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+
+    let active = true;
+    const applyUser = async (
+      user: { id: string; email?: string | null } | null
+    ) => {
+      if (!active) return;
+      if (user) {
+        const email = user.email ?? "";
+        authUserIdRef.current = user.id;
+        setAuthUser({ id: user.id, email });
+        const profile = await syncFromCloud(user.id, email);
+        if (active && profile) {
+          setUserProfile(profile);
+        }
+      } else {
+        authUserIdRef.current = null;
+        setAuthUser(null);
+        setUserProfile(null);
+      }
+    };
+
+    void supabase.auth.getUser().then(({ data }) => {
+      void applyUser(data.user ?? null);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      void applyUser(session?.user ?? null);
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  // Server-side live usage heartbeat (logs every 30s while connected)
+  const reportLiveUsage = useCallback(async (seconds: number) => {
+    const rounded = Math.round(seconds);
+    if (rounded <= 0 || !authUserIdRef.current) return;
+    try {
+      const res = await fetch("/api/usage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ seconds: rounded }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        monthlyLiveSecondsUsed?: number;
+        monthlyLimitSeconds?: number;
+      };
+      if (data.ok && typeof data.monthlyLiveSecondsUsed === "number") {
+        setUserProfile((prev) =>
+          prev
+            ? {
+                ...prev,
+                monthlyLiveSecondsUsed: data.monthlyLiveSecondsUsed!,
+                monthlyLimitSeconds:
+                  data.monthlyLimitSeconds ?? prev.monthlyLimitSeconds,
+              }
+            : prev
+        );
+      }
+    } catch {
+      // ignore usage network errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (liveState !== "connected") {
+      if (liveConnectedAtRef.current !== null) {
+        const elapsed = (Date.now() - liveConnectedAtRef.current) / 1000;
+        liveConnectedAtRef.current = null;
+        void reportLiveUsage(elapsed);
+      }
+      return;
+    }
+
+    liveConnectedAtRef.current = Date.now();
+    const id = window.setInterval(() => {
+      if (liveConnectedAtRef.current === null) return;
+      const now = Date.now();
+      const elapsed = (now - liveConnectedAtRef.current) / 1000;
+      liveConnectedAtRef.current = now;
+      void reportLiveUsage(elapsed);
+    }, 30_000);
+
+    return () => {
+      window.clearInterval(id);
+    };
+  }, [liveState, reportLiveUsage]);
 
   // Live recording timer
   useEffect(() => {
@@ -488,19 +624,31 @@ export default function BlackboardApp() {
     runner.setSpeed(SPEEDS[speedIdxRef.current]);
     runnerRef.current = runner;
 
-    if (compiled.lesson.audioDurationMs) {
-      void loadLessonAudio(compiled.lesson.id).then((blob) => {
-        if (cancelled) return;
-        if (blob) {
-          const url = URL.createObjectURL(blob);
-          const audio = new Audio(url);
-          audio.muted = !voiceEnabledRef.current;
-          audio.playbackRate = SPEEDS[speedIdxRef.current];
-          replayAudioRef.current = { audio, url };
-          void audio.play().catch(() => { });
-        }
-        runner.play();
-      });
+    const savedLessonMeta = compiled.lesson as SavedLesson;
+    if (compiled.lesson.audioDurationMs || savedLessonMeta.audioPath) {
+      void loadLessonAudio(compiled.lesson.id)
+        .then(async (localBlob) => {
+          if (localBlob) return localBlob;
+          if (savedLessonMeta.audioPath) {
+            return downloadCloudLessonAudio(
+              compiled.lesson.id,
+              savedLessonMeta.audioPath
+            );
+          }
+          return null;
+        })
+        .then((blob) => {
+          if (cancelled) return;
+          if (blob) {
+            const url = URL.createObjectURL(blob);
+            const audio = new Audio(url);
+            audio.muted = !voiceEnabledRef.current;
+            audio.playbackRate = SPEEDS[speedIdxRef.current];
+            replayAudioRef.current = { audio, url };
+            void audio.play().catch(() => { });
+          }
+          runner.play();
+        });
     } else {
       runner.play();
     }
@@ -1039,6 +1187,9 @@ export default function BlackboardApp() {
         }
         const created = data.notebook;
         updateNotebooks((prev) => [created, ...prev]);
+        if (authUserIdRef.current) {
+          void upsertCloudNotebook(authUserIdRef.current, created);
+        }
         setUploadedPhoto(null);
         setOpenNotebookId(created.id);
       } catch {
@@ -1090,23 +1241,37 @@ export default function BlackboardApp() {
 
   const handleDeleteNotebook = useCallback((id: string) => {
     updateNotebooks((prev) => prev.filter((nb) => nb.id !== id));
+    if (authUserIdRef.current) {
+      void deleteCloudNotebook(authUserIdRef.current, id);
+    }
     setOpenNotebookId((curr) => (curr === id ? null : curr));
+  }, []);
+
+  const handleDeleteSavedLesson = useCallback((item: SavedLesson) => {
+    deleteSavedLesson(item.id);
+    if (authUserIdRef.current) {
+      void deleteCloudSavedLesson(
+        authUserIdRef.current,
+        item.id,
+        item.audioPath
+      );
+    }
   }, []);
 
   const handleStartNotebookProblem = useCallback(
     (notebook: WorksheetNotebook, problem: WorksheetProblem) => {
+      const updatedNotebook: WorksheetNotebook = {
+        ...notebook,
+        problems: notebook.problems.map((p) =>
+          p.id === problem.id ? { ...p, completed: true } : p
+        ),
+      };
       updateNotebooks((prev) =>
-        prev.map((nb) =>
-          nb.id === notebook.id
-            ? {
-              ...nb,
-              problems: nb.problems.map((p) =>
-                p.id === problem.id ? { ...p, completed: true } : p
-              ),
-            }
-            : nb
-        )
+        prev.map((nb) => (nb.id === notebook.id ? updatedNotebook : nb))
       );
+      if (authUserIdRef.current) {
+        void upsertCloudNotebook(authUserIdRef.current, updatedNotebook);
+      }
       void startLiveSession(
         `From worksheet "${notebook.title}", Problem ${problem.number}: ${problem.statement}`,
         undefined,
@@ -1422,105 +1587,99 @@ export default function BlackboardApp() {
         </div>
       )}
 
-      {/* Top-right Voice & Tutor Persona Picker (Welcome + Open Notebook screens) */}
-      {!isSessionActive && (
-        <div className="fixed right-5 top-5 z-30">
-          <button
-            type="button"
-            onClick={() => setShowTutorSettings((v) => !v)}
-            title={`Tutor settings (${tutorPrefs.voice} · ${TUTOR_PERSONAS.find((p) => p.id === tutorPrefs.persona)?.label ??
-              "Step-by-Step"
-              })`}
-            aria-label="Tutor settings"
-            className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border backdrop-blur-md transition ${showTutorSettings
-              ? "border-white bg-white text-black"
-              : "border-zinc-800/90 bg-zinc-900/90 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-800 hover:text-white"
-              }`}
-          >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
-          </button>
-
-          {showTutorSettings && (
+      {/* Top-right Auth Buttons (signed out) or Settings Gear (signed in) */}
+      {!isSessionActive && !showTutorSettings && (
+        <div className="fixed right-8 top-6 z-30 flex items-center gap-4 sm:right-12">
+          {!authUser ? (
             <>
-              <div
-                className="fixed inset-0 z-30"
-                onClick={() => setShowTutorSettings(false)}
-              />
-              <div className="absolute right-0 z-40 mt-2 w-72 rounded-2xl border border-zinc-800 bg-zinc-950/95 p-3.5 text-left shadow-[0_16px_48px_rgba(0,0,0,0.9)] backdrop-blur-md">
-                <p className="mb-2 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                  Tutor Voice
-                </p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {TUTOR_VOICES.map((v) => {
-                    const active = tutorPrefs.voice === v.id;
-                    return (
-                      <button
-                        key={v.id}
-                        type="button"
-                        onClick={() => updateTutorPrefs({ voice: v.id })}
-                        className={`flex cursor-pointer flex-col rounded-xl border px-2.5 py-1.5 text-left transition ${active
-                          ? "border-white bg-white text-black"
-                          : "border-zinc-800 bg-zinc-900/80 text-zinc-200 hover:border-zinc-700 hover:bg-zinc-900"
-                          }`}
-                      >
-                        <span className="text-xs font-semibold">{v.label}</span>
-                        <span
-                          className={`text-[10px] ${active ? "text-zinc-700" : "text-zinc-500"
-                            }`}
-                        >
-                          {v.tagline}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <p className="mb-2 mt-3.5 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-                  Teaching Style
-                </p>
-                <div className="flex flex-col gap-1.5">
-                  {TUTOR_PERSONAS.map((p) => {
-                    const active = tutorPrefs.persona === p.id;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => updateTutorPrefs({ persona: p.id })}
-                        className={`flex cursor-pointer items-center justify-between rounded-xl border px-3 py-2 text-left transition ${active
-                          ? "border-white bg-white text-black"
-                          : "border-zinc-800 bg-zinc-900/80 text-zinc-200 hover:border-zinc-700 hover:bg-zinc-900"
-                          }`}
-                      >
-                        <div>
-                          <p className="text-xs font-semibold">{p.label}</p>
-                          <p
-                            className={`text-[10px] ${active ? "text-zinc-700" : "text-zinc-500"
-                              }`}
-                          >
-                            {p.tagline}
-                          </p>
-                        </div>
-                        {active && <span className="text-xs font-bold">✓</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              <button
+                type="button"
+                onClick={() => setAuthModalMode("signin")}
+                className="flex h-10 cursor-pointer items-center px-2.5 text-sm font-medium text-zinc-200 transition hover:text-white"
+              >
+                Sign in
+              </button>
+              <button
+                type="button"
+                onClick={() => setAuthModalMode("signup")}
+                className="flex h-10 cursor-pointer items-center gap-1.5 rounded-full bg-white px-5 text-sm font-medium text-black transition hover:bg-zinc-200"
+              >
+                <span>Get Started</span>
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <polyline points="9 18 15 12 9 6" />
+                </svg>
+              </button>
             </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowTutorSettings(true)}
+              title="Settings"
+              aria-label="Settings"
+              className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-zinc-800/90 bg-zinc-900/90 text-zinc-300 backdrop-blur-md transition hover:border-zinc-700 hover:bg-zinc-800 hover:text-white"
+            >
+              <svg
+                width="17"
+                height="17"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+            </button>
           )}
         </div>
+      )}
+
+      {/* Full-page Settings Screen */}
+      {!isSessionActive && showTutorSettings && authUser && (
+        <SettingsScreen
+          authUser={authUser}
+          userProfile={userProfile}
+          tutorPrefs={tutorPrefs}
+          onChangeVoice={(voice) => {
+            updateTutorPrefs({ voice });
+            if (authUserIdRef.current) {
+              void updateCloudTutorPrefs(authUserIdRef.current, { voice });
+            }
+          }}
+          onChangePersona={(persona) => {
+            updateTutorPrefs({ persona });
+            if (authUserIdRef.current) {
+              void updateCloudTutorPrefs(authUserIdRef.current, { persona });
+            }
+          }}
+          onSignOut={async () => {
+            const supabase = getSupabaseBrowserClient();
+            if (supabase) await supabase.auth.signOut();
+            setShowTutorSettings(false);
+          }}
+          onClose={() => setShowTutorSettings(false)}
+        />
+      )}
+
+      {authModalMode && (
+        <AuthModal
+          key={authModalMode}
+          open={true}
+          initialMode={authModalMode}
+          onClose={() => setAuthModalMode(null)}
+        />
       )}
 
       {/* Open Worksheet Notebook — Centered Workspace matching Welcome Screen rhythm */}
@@ -1728,7 +1887,7 @@ export default function BlackboardApp() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => deleteSavedLesson(item.id)}
+                        onClick={() => handleDeleteSavedLesson(item)}
                         title="Delete saved lesson"
                         className="ml-2 shrink-0 cursor-pointer text-xs text-zinc-600 opacity-0 transition group-hover:opacity-100 hover:text-white"
                       >
@@ -1749,7 +1908,7 @@ export default function BlackboardApp() {
 
       {!isSessionActive && !openNotebook && (
         <>
-          <main className="blaqbrd-scroll fixed inset-0 z-20 flex flex-col items-center overflow-y-auto px-6 py-14">
+          <main className="blaqbrd-scroll fixed inset-0 z-20 flex flex-col items-center overflow-y-auto px-6 pt-24 pb-16">
             <div className="my-auto flex w-full max-w-2xl flex-col items-center text-center">
               {/* Brand Mark */}
               <div className="flex items-center gap-3">
@@ -2006,7 +2165,7 @@ export default function BlackboardApp() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => deleteSavedLesson(item.id)}
+                          onClick={() => handleDeleteSavedLesson(item)}
                           title="Delete saved lesson"
                           className="ml-2 shrink-0 cursor-pointer text-xs text-zinc-600 opacity-0 transition group-hover:opacity-100 hover:text-white"
                         >
@@ -2026,7 +2185,14 @@ export default function BlackboardApp() {
                   : "mt-5"
                   } flex w-full flex-col gap-1 px-6 text-left sm:px-10`}
               >
-                {DEMO_LESSONS.map((d) => (
+                {DEMO_LESSONS.filter((d) =>
+                  [
+                    "zero-product-demo",
+                    "power-rule-demo",
+                    "pythagorean-triangle-demo",
+                    "parabola-graph-demo",
+                  ].includes(d.id)
+                ).map((d) => (
                   <button
                     key={d.id}
                     type="button"
