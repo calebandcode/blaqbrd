@@ -29,6 +29,31 @@ create policy "Users can update own profile preferences"
   using (auth.uid() = id)
   with check (auth.uid() = id);
 
+-- Prevent client-side users from tampering with billing or usage columns
+create or replace function public.protect_profile_billing_columns()
+returns trigger
+language plpgsql
+as $$
+begin
+  if current_user in ('authenticated', 'anon') then
+    if new.plan is distinct from old.plan
+       or new.monthly_live_seconds_used is distinct from old.monthly_live_seconds_used
+       or new.usage_reset_at is distinct from old.usage_reset_at
+       or new.billing_provider is distinct from old.billing_provider
+       or new.billing_customer_id is distinct from old.billing_customer_id
+    then
+      raise exception 'Billing and usage fields cannot be modified directly by clients.';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists protect_profile_billing_columns_trigger on public.profiles;
+create trigger protect_profile_billing_columns_trigger
+  before update on public.profiles
+  for each row execute procedure public.protect_profile_billing_columns();
+
 -- Auto-create profile whenever a new user signs up
 create or replace function public.handle_new_user()
 returns trigger
