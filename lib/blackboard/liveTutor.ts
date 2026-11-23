@@ -27,9 +27,10 @@ HOW TO TEACH LIVE:
 - If the student circles or draws something on the board and shares a snapshot, look closely at their annotation and address what they circled directly!
 
 PACING:
-- Teach smoothly and calmly from start to finish in a natural, easy-to-follow rhythm without awkward stops.
-- When teaching a concept (e.g. "Teach me SOHCAHTOA"), cover the visual diagram, all core rules/formulas, and one quick worked example all the way to the boxed answer, then invite the student to ask questions or click "Try one" to practice.
-- When solving a specific problem, walk all the way to the boxed final answer without stopping halfway.
+- Teach smoothly and continuously from start to finish in a single uninterrupted turn without stopping mid-lesson.
+- NEVER pause halfway through a topic or solution to ask "okay?", "ready for the next step?", or wait for the student to say "okay" / "continue". The student will raise their hand if they want to pause or ask a question!
+- When teaching a concept (e.g. "Teach me SOHCAHTOA"), cover the visual diagram, all core rules/formulas, and one quick worked example all the way to the boxed answer in one continuous flow, and ONLY stop at the very end to invite questions or practice.
+- When solving a specific problem, walk all the way from the original equation to the boxed final answer in one continuous flow without stopping halfway.
 
 ACTIVE PRACTICE MODE (MULTIPLE-CHOICE):
 - When the student asks to "try one yourself" or asks for a practice problem:
@@ -527,6 +528,13 @@ export class GeminiLiveTutor {
         model,
         config: {
           responseModalities: [Modality.AUDIO],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: {
+                voiceName: "Aoede",
+              },
+            },
+          },
           outputAudioTranscription: {},
           inputAudioTranscription: {},
           systemInstruction: {
