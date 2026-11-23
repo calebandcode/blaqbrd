@@ -687,10 +687,10 @@ export class GeminiLiveTutor {
               : undefined;
 
           if (blocks.length > 0) {
-            // Sync drawing start with the remaining queued speech buffer (with a tiny 250ms lead)
-            // so the pen writes right as the tutor's voice reaches this step instead of rushing ahead.
+            // Sync drawing start with the remaining queued speech buffer (with a 550ms lead)
+            // so the pen starts briskly right as her voice arrives at this step.
             const queuedAudioMs = this.player.getQueuedAudioMs();
-            const delayMs = Math.max(0, queuedAudioMs - 250);
+            const delayMs = Math.max(0, queuedAudioMs - 550);
             this.callbacks.onDrawBlocks(blocks, layout, delayMs);
           }
 
