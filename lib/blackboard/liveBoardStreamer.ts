@@ -91,7 +91,10 @@ export class LiveBoardStreamer {
     const PIECE_GAP_MS = 44;
     const BLOCK_GAP_MS = 230;
 
-    const clampedDelay = Math.max(40, Math.min(1800, delayMs));
+    // Respect the full queued audio offset (up to 90s) so when Gemini Live streams
+    // audio faster than 1x real-time on long multi-step lessons, each step starts
+    // writing at the EXACT millisecond her spoken voice arrives at that step.
+    const clampedDelay = Math.max(40, Math.min(90_000, delayMs));
     let t = Math.max(this.currentTime + clampedDelay, this.lastEndTime + 85);
 
     for (const block of blocks) {
