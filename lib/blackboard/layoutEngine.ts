@@ -270,16 +270,16 @@ export class SemanticLayoutCursor {
   private getColumnX(col: LayoutColumn): number {
     switch (col) {
       case "header":
-        return this.layoutMode === "two-column" ? 95 : 200;
+        return this.layoutMode === "two-column" ? 95 : 120;
       case "left":
         return 95;
       case "right":
         return 660;
       case "note":
-        return 800;
+        return 760;
       case "center":
       default:
-        return this.layoutMode === "two-column" ? 95 : 200;
+        return this.layoutMode === "two-column" ? 95 : 120;
     }
   }
 
@@ -291,8 +291,15 @@ export class SemanticLayoutCursor {
         return Math.max(this.leftY, this.headerY);
       case "right":
         return Math.max(this.rightY, this.headerY);
-      case "note":
-        return this.noteY;
+      case "note": {
+        // Keep right-hand scratchpad notes vertically aligned near the active main step
+        // so Auto-Follow never yanks the camera back up to Step 1!
+        const activeMainY =
+          this.layoutMode === "two-column"
+            ? Math.max(this.headerY, Math.min(this.leftY, this.rightY))
+            : Math.max(this.headerY, this.centerY);
+        return Math.max(this.noteY, Math.max(44, activeMainY - 96));
+      }
       case "center":
       default:
         return Math.max(this.centerY, this.headerY);

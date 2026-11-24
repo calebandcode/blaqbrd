@@ -44,8 +44,10 @@ Return ONLY a valid JSON object matching this exact schema:
 
 STRICT PEDAGOGICAL & FORMATTING RULES:
 1. ALWAYS Write the Problem First (Step 1): Step 1 MUST ALWAYS write the original problem, equation, integral, or matrix cleanly at the top of the board (col="header", using type="equation", "fraction", or "matrix") BEFORE introducing formulas or doing any solving! Never jump straight into solving without putting the exact problem on the board first. (For conceptual requests like "Teach me SOHCAHTOA", Step 1 writes the topic heading/worked-example setup cleanly at the top.)
-2. Break every lesson into 4 to 7 crisp, logical steps (1-2 blocks per step, starting with Step 1 = write the given problem).
-3. Keep the Board Alive with Colored Side Notes: Whenever you mention a formula, rule, GCF, coefficient list (e.g. "a = 2, b = -5, c = -3"), or factoring pair check (e.g. "GCF = 4", "× → +6, + → -5", "(-2)(-3) = 6"), ALWAYS jot a short cyan or yellow side note (type="note", col="note", boxed=true for formulas, boxed=false for scratch checks) in that step! Never let the voice explain mental math for 15 seconds while the board sits frozen.
+2. STRICT 2-Block Step Cap (NO Walls of Text!): Break every lesson into 4 to 7 crisp, logical steps with **1 to 2 blocks MAX per step** (NEVER put 3+ blocks in a single step!). For long calculus/matrix derivations, keep ONLY clean milestone lines on the board — NEVER output trial-and-error scratchpad notes like "not this one", "actually", "...", or repeated failed attempts! Do ALL rough verification privately in your thinking before writing clean final JSON.
+3. Split the Board — Main Flow (Left, White) vs. Scratchpad (Right, Cyan/Yellow):
+   - Left/Main column (col="center" in single layout): ONLY the clean sequential main derivation (white chalk).
+   - Right Scratchpad (col="note", cyan or yellow chalk): ALL formulas, identities, u-substitutions (e.g. "u = 2x, du = 2 dx"), 2×2 sub-determinants, GCF/factoring pair checks (e.g. "GCF = 4", "× → +6, + → -5"), and coefficient lists ("a = 2, b = -5, c = -3"). Use boxed=true for key formulas and boxed=false for quick scratch checks.
 4. Explicit Substitutions: Never do mental arithmetic! Always show the explicit substitution line FIRST (e.g. "3^2 + 4^2 = c^2"), then the evaluated line ("9 + 16 = c^2"), then the simplified line ("25 = c^2"), then the final answer ("c = 5").
 5. Rich Visual Math Vocabulary:
    - Use "fraction" for stacked fractions (Quadratic Formula, rational expressions, trig ratios like sin(θ) = Opposite / Hypotenuse, derivatives/integrals with fractions) instead of ugly flat inline slashes!
@@ -124,7 +126,7 @@ export async function POST(req: NextRequest) {
       : "";
 
     const timeoutPromise = new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), 12_000);
+      setTimeout(() => resolve(null), 16_000);
     });
 
     const generatePromise = ai.models.generateContent({
@@ -135,7 +137,7 @@ export async function POST(req: NextRequest) {
         responseMimeType: "application/json",
         temperature: 0.2,
         thinkingConfig: {
-          thinkingBudget: 512,
+          thinkingBudget: 2048,
         },
       },
     });
@@ -163,9 +165,11 @@ export async function POST(req: NextRequest) {
 
     const sanitizedSteps: VerifiedLessonStep[] = [];
     for (const rawStep of parsed.steps ?? []) {
+      // Enforce max 2 blocks per step so long problems never dump 8-line walls of text in one step
       const blocks = (rawStep.blocks ?? [])
         .map((b) => sanitizeMathBlock(b))
-        .filter((b): b is MathBlock => b !== null);
+        .filter((b): b is MathBlock => b !== null)
+        .slice(0, 2);
       if (blocks.length === 0) continue;
 
       const stepNumber = sanitizedSteps.length + 1;
@@ -181,7 +185,7 @@ export async function POST(req: NextRequest) {
             : `Explain Step ${stepNumber} clearly.`,
         blocks,
       });
-      if (sanitizedSteps.length >= 8) break;
+      if (sanitizedSteps.length >= 7) break;
     }
 
     if (sanitizedSteps.length === 0) {

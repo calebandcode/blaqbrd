@@ -669,6 +669,11 @@ export class GeminiLiveTutor {
       ? `Student request: "${studentPrompt.trim()}"`
       : "Student shared a homework math problem.";
 
+    const roadmapTip =
+      blueprint.steps.length >= 5
+        ? `\n- Because this is a multi-step problem, open with one quick 1-sentence game plan (e.g. "We'll tackle this in a few clean parts: ...") and briefly signpost transitions as you move through the steps without pausing.`
+        : "";
+
     return `${requestLine}
 
 VERIFIED LESSON BLUEPRINT (math-checked and pre-formatted for the blackboard):
@@ -676,7 +681,7 @@ Title: ${blueprint.title}
 ${stepLines}
 
 INSTRUCTIONS:
-- Do NOT call plan_lesson (the roadmap is already loaded).
+- Do NOT call plan_lesson (the roadmap is already loaded).${roadmapTip}
 - Teach smoothly from Step 1 to Step ${blueprint.steps.length} in one calm, continuous flow.
 - Call ONLY ONE show_planned_step({ stepNumber: k }) at a time: call it right as you start explaining Step k, then finish speaking your full 1-2 sentence explanation of Step k aloud (saying the key math out loud) BEFORE calling show_planned_step for Step k+1. NEVER batch multiple show_planned_step calls in the same breath!
 - Do NOT regenerate these steps with draw_on_blackboard.
