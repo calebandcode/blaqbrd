@@ -200,3 +200,46 @@ create policy "Users can delete own lesson audio"
     bucket_id = 'lesson-audio'
     and auth.uid()::text = (storage.foldername(name))[1]
   );
+
+-- 5. Server-only Guest IP Rate Limits (SHA-256 hashed IPs, zero client access)
+create table if not exists public.guest_rate_limits (
+  ip_hash text not null,
+  bucket text not null,
+  day date not null default current_date,
+  hit_count integer not null default 0,
+  updated_at timestamptz not null default now(),
+  primary key (ip_hash, bucket, day)
+);
+
+alter table public.guest_rate_limits enable row level security;
+revoke all on table public.guest_rate_limits from anon, authenticated;
+grant all on table public.guest_rate_limits to service_role;
+
+create or replace function public.consume_guest_rate_limit(
+  p_ip_hash text,
+  p_bucket text,
+  p_limit integer
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  new_count integer;
+begin
+  insert into public.guest_rate_limits (ip_hash, bucket, day, hit_count, updated_at)
+  values (p_ip_hash, p_bucket, current_date, 1, now())
+  on conflict (ip_hash, bucket, day)
+  do update set
+    hit_count = public.guest_rate_limits.hit_count + 1,
+    updated_at = now()
+  where public.guest_rate_limits.hit_count < p_limit
+  returning hit_count into new_count;
+
+  return new_count is not null;
+end;
+$$;
+
+revoke all on function public.consume_guest_rate_limit(text, text, integer) from public, anon, authenticated;
+grant execute on function public.consume_guest_rate_limit(text, text, integer) to service_role;

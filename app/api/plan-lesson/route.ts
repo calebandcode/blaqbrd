@@ -7,6 +7,8 @@ import {
 } from "@/lib/blackboard/blueprint";
 import { TutorPersonaId, getPersonaInstruction } from "@/lib/blackboard/tutorPrefs";
 import { MathBlock } from "@/lib/blackboard/types";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { consumeGuestIpRateLimit } from "@/lib/rateLimit";
 
 const BLUEPRINT_SYSTEM_PROMPT = `You are a master math educator preparing a 100% math-verified, step-by-step blackboard blueprint for a live voice tutor.
 Before emitting JSON, carefully solve and verify every calculation, sign, and final answer so there are ZERO math errors and ZERO skipped steps.
@@ -76,6 +78,16 @@ export async function POST(req: NextRequest) {
       process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
       return NextResponse.json({ blueprint: null });
+    }
+
+    // Protect /api/plan-lesson from unauthenticated bot abuse
+    const supabase = await createSupabaseServerClient();
+    const user = supabase ? (await supabase.auth.getUser()).data.user : null;
+    if (!user) {
+      const allowed = await consumeGuestIpRateLimit(req.headers, "plan-lesson", 8);
+      if (!allowed) {
+        return NextResponse.json({ blueprint: null });
+      }
     }
 
     const ai = new GoogleGenAI({ apiKey });
