@@ -1076,19 +1076,38 @@ INSTRUCTIONS:
     });
   }
 
-  /** Stream a live JPEG snapshot of the annotated blackboard ("Circle & Ask"). */
+  /** Send a homework photo or annotated blackboard snapshot ("Circle & Ask") to Gemini Live. */
   public sendBoardSnapshot(jpegBase64: string, prompt?: string) {
     if (!this.session || this.closed) return;
-    const clean = jpegBase64.replace(/^data:image\/\w+;base64,/, "");
+    const mimeMatch = jpegBase64.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/);
+    const mimeType = mimeMatch?.[1] ?? "image/jpeg";
+    const clean = jpegBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
+
+    if (prompt?.trim()) {
+      this.aiTranscriptBuffer = "";
+      // Send image + text together in the same multimodal sendClientContent turn so
+      // Gemini 3.8 Live is guaranteed to see the photo/snapshot when answering.
+      this.session.sendClientContent({
+        turns: [
+          {
+            role: "user",
+            parts: [
+              { inlineData: { mimeType, data: clean } },
+              { text: prompt.trim() },
+            ],
+          },
+        ],
+        turnComplete: true,
+      });
+      return;
+    }
+
     this.session.sendRealtimeInput({
       video: {
         data: clean,
-        mimeType: "image/jpeg",
+        mimeType,
       },
     });
-    if (prompt?.trim()) {
-      this.sendText(prompt.trim());
-    }
   }
 
   public disconnect() {
