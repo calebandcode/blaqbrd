@@ -2577,7 +2577,7 @@ export default function BlackboardApp() {
                 </div>
               )}
 
-              {/* Indented Offline Demo Lessons List */}
+              {/* Starter Live Demo Prompts */}
               <div
                 className={`${notebooks.length > 0 || savedLessons.length > 0
                   ? "mt-2"
@@ -2595,7 +2595,11 @@ export default function BlackboardApp() {
                   <button
                     key={d.id}
                     type="button"
-                    onClick={() => startDemoLesson(d)}
+                    onClick={() =>
+                      void startLiveSession(d.problem, undefined, {
+                        title: d.problem,
+                      })
+                    }
                     className="group flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-sm text-zinc-400 transition hover:bg-zinc-900/90 hover:text-white"
                   >
                     <span className="text-xs text-zinc-600 group-hover:text-red-400">
