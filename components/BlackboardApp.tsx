@@ -179,6 +179,9 @@ export default function BlackboardApp() {
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [upgradingPro, setUpgradingPro] = useState(false);
   const [checkoutSuccessToast, setCheckoutSuccessToast] = useState(false);
+  const [sharingLessonId, setSharingLessonId] = useState<string | null>(null);
+  const [copiedLessonId, setCopiedLessonId] = useState<string | null>(null);
+  const [sharedToast, setSharedToast] = useState<string | null>(null);
   const authUserIdRef = useRef<string | null>(null);
   const liveConnectedAtRef = useRef<number | null>(null);
   const [openNotebookId, setOpenNotebookId] = useState<string | null>(null);
@@ -378,24 +381,104 @@ export default function BlackboardApp() {
     };
   }, []);
 
-  // Show welcome toast when returning from Polar Checkout (?checkout=success)
+  // Handle URL handoffs (?checkout=success from Polar, ?prompt=... from shared /lesson/[slug] CTA)
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    if (params.get("checkout") !== "success") return;
+    const isCheckoutSuccess = params.get("checkout") === "success";
+    const incomingPrompt = params.get("prompt")?.trim() ?? "";
 
-    params.delete("checkout");
+    if (!isCheckoutSuccess && !incomingPrompt) return;
+
+    if (isCheckoutSuccess) params.delete("checkout");
+    if (incomingPrompt) params.delete("prompt");
     const nextUrl =
       window.location.pathname +
       (params.toString() ? `?${params.toString()}` : "");
     window.history.replaceState({}, "", nextUrl);
 
-    const showId = window.setTimeout(() => setCheckoutSuccessToast(true), 0);
-    const hideId = window.setTimeout(() => setCheckoutSuccessToast(false), 6000);
+    const timers: number[] = [];
+    if (incomingPrompt) {
+      timers.push(window.setTimeout(() => setProblemInput(incomingPrompt), 0));
+    }
+    if (isCheckoutSuccess) {
+      timers.push(window.setTimeout(() => setCheckoutSuccessToast(true), 0));
+      timers.push(window.setTimeout(() => setCheckoutSuccessToast(false), 6000));
+    }
     return () => {
-      window.clearTimeout(showId);
-      window.clearTimeout(hideId);
+      for (const id of timers) window.clearTimeout(id);
     };
+  }, []);
+
+  const handleShareSavedLesson = useCallback(async (item: SavedLesson) => {
+    if (!authUserIdRef.current) {
+      setAuthModalMode("signup");
+      return;
+    }
+
+    setSharingLessonId(item.id);
+    setErrorMsg(null);
+    try {
+      let lessonToShare: SavedLesson = item;
+      // Ensure recorded Gemini audio is uploaded before publishing the share link
+      if (!item.audioPath) {
+        const localBlob = await loadLessonAudio(item.id);
+        if (localBlob) {
+          const uploadedPath = await uploadCloudLessonAudio(
+            authUserIdRef.current,
+            item.id,
+            localBlob
+          );
+          if (uploadedPath) {
+            lessonToShare = { ...item, audioPath: uploadedPath };
+          }
+        }
+      }
+
+      const res = await fetch("/api/lessons/share", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lesson: lessonToShare }),
+      });
+      const data = (await res.json()) as {
+        shareSlug?: string;
+        sharePath?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.sharePath || !data.shareSlug) {
+        setErrorMsg(data.error || "Could not create share link.");
+        return;
+      }
+
+      const updated: SavedLesson = {
+        ...lessonToShare,
+        isPublic: true,
+        shareSlug: data.shareSlug,
+      };
+      addSavedLesson(updated);
+
+      const fullUrl = `${window.location.origin}${data.sharePath}`;
+      try {
+        await navigator.clipboard.writeText(fullUrl);
+      } catch {
+        // ignore clipboard error on restricted contexts
+      }
+
+      setCopiedLessonId(item.id);
+      setSharedToast("Share link copied to clipboard!");
+      window.setTimeout(() => {
+        setCopiedLessonId((curr) => (curr === item.id ? null : curr));
+      }, 2400);
+      window.setTimeout(() => {
+        setSharedToast((curr) =>
+          curr === "Share link copied to clipboard!" ? null : curr
+        );
+      }, 3600);
+    } catch {
+      setErrorMsg("Network error creating share link.");
+    } finally {
+      setSharingLessonId(null);
+    }
   }, []);
 
   const handleUpgradePro = useCallback(async () => {
@@ -1769,6 +1852,14 @@ export default function BlackboardApp() {
         </div>
       )}
 
+      {sharedToast && (
+        <div className="pointer-events-none fixed inset-x-0 top-5 z-50 flex justify-center px-4">
+          <div className="rounded-full border border-zinc-700 bg-zinc-950/95 px-4 py-2 text-xs font-medium text-white shadow-[0_8px_30px_rgba(0,0,0,0.85)] backdrop-blur-md">
+            ✓ {sharedToast}
+          </div>
+        </div>
+      )}
+
       {/* Top-right Auth Buttons (signed out) or Settings Gear (signed in) */}
       {!isSessionActive && !showTutorSettings && (
         <div className="fixed right-8 top-6 z-30 flex items-center gap-4 sm:right-12">
@@ -2080,6 +2171,44 @@ export default function BlackboardApp() {
                       </button>
                       <button
                         type="button"
+                        onClick={() => void handleShareSavedLesson(item)}
+                        disabled={sharingLessonId === item.id}
+                        title={
+                          copiedLessonId === item.id
+                            ? "Share link copied!"
+                            : "Copy shareable replay link"
+                        }
+                        className={`ml-2 shrink-0 cursor-pointer text-xs transition ${
+                          copiedLessonId === item.id
+                            ? "text-white opacity-100"
+                            : "text-zinc-500 opacity-0 group-hover:opacity-100 hover:text-white"
+                        } disabled:opacity-40`}
+                      >
+                        {copiedLessonId === item.id ? (
+                          "✓"
+                        ) : sharingLessonId === item.id ? (
+                          "..."
+                        ) : (
+                          <svg
+                            width="13"
+                            height="13"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          >
+                            <circle cx="18" cy="5" r="3" />
+                            <circle cx="6" cy="12" r="3" />
+                            <circle cx="18" cy="19" r="3" />
+                            <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                            <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+                          </svg>
+                        )}
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleDeleteSavedLesson(item)}
                         title="Delete saved lesson"
                         className="ml-2 shrink-0 cursor-pointer text-xs text-zinc-600 opacity-0 transition group-hover:opacity-100 hover:text-white"
@@ -2384,6 +2513,44 @@ export default function BlackboardApp() {
                           <span className="shrink-0 font-mono text-[11px] text-zinc-600">
                             {formatSavedDate(item.savedAt)}
                           </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleShareSavedLesson(item)}
+                          disabled={sharingLessonId === item.id}
+                          title={
+                            copiedLessonId === item.id
+                              ? "Share link copied!"
+                              : "Copy shareable replay link"
+                          }
+                          className={`ml-2 shrink-0 cursor-pointer text-xs transition ${
+                            copiedLessonId === item.id
+                              ? "text-white opacity-100"
+                              : "text-zinc-500 opacity-0 group-hover:opacity-100 hover:text-white"
+                          } disabled:opacity-40`}
+                        >
+                          {copiedLessonId === item.id ? (
+                            "✓"
+                          ) : sharingLessonId === item.id ? (
+                            "..."
+                          ) : (
+                            <svg
+                              width="13"
+                              height="13"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            >
+                              <circle cx="18" cy="5" r="3" />
+                              <circle cx="6" cy="12" r="3" />
+                              <circle cx="18" cy="19" r="3" />
+                              <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                              <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+                            </svg>
+                          )}
                         </button>
                         <button
                           type="button"
@@ -2973,6 +3140,50 @@ export default function BlackboardApp() {
               >
                 ✎
               </button>
+
+              {/* Share Replay Link (for saved lessons) */}
+              {!isLiveActive &&
+                lesson &&
+                "savedAt" in lesson && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleShareSavedLesson(lesson as SavedLesson)
+                    }
+                    disabled={sharingLessonId === lesson.id}
+                    title={
+                      copiedLessonId === lesson.id
+                        ? "Share link copied!"
+                        : "Copy shareable replay link"
+                    }
+                    className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition sm:h-10 sm:w-10 ${
+                      copiedLessonId === lesson.id
+                        ? "bg-white text-black"
+                        : "bg-zinc-800/90 text-zinc-200 hover:bg-zinc-700 hover:text-white"
+                    } disabled:opacity-50`}
+                  >
+                    {copiedLessonId === lesson.id ? (
+                      <span className="text-xs font-bold">✓</span>
+                    ) : (
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <circle cx="18" cy="5" r="3" />
+                        <circle cx="6" cy="12" r="3" />
+                        <circle cx="18" cy="19" r="3" />
+                        <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                        <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+                      </svg>
+                    )}
+                  </button>
+                )}
 
               {/* Export Board as PNG Cheat Sheet */}
               <button

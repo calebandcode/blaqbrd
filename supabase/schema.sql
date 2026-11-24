@@ -139,11 +139,23 @@ create table if not exists public.saved_lessons (
   steps jsonb not null default '[]'::jsonb,
   audio_path text,
   audio_duration_ms integer,
+  is_public boolean not null default false,
+  share_slug text unique,
   saved_at bigint not null
 );
 
+-- Safe migration for existing databases:
+alter table public.saved_lessons
+  add column if not exists is_public boolean not null default false;
+alter table public.saved_lessons
+  add column if not exists share_slug text unique;
+
 create index if not exists idx_saved_lessons_user_saved
   on public.saved_lessons (user_id, saved_at desc);
+
+create index if not exists idx_saved_lessons_share_slug
+  on public.saved_lessons (share_slug)
+  where is_public = true;
 
 alter table public.saved_lessons enable row level security;
 
@@ -151,6 +163,10 @@ create policy "Users can manage own saved lessons"
   on public.saved_lessons for all
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
+
+grant select, insert, update, delete on public.saved_lessons to authenticated;
+grant select, insert, update, delete on public.notebooks to authenticated;
+grant select, update on public.profiles to authenticated;
 
 -- 4. Private Storage Bucket for Recorded Gemini Voice Replays (.webm Opus)
 insert into storage.buckets (id, name, public)

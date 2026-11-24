@@ -85,7 +85,7 @@ export async function syncFromCloud(
     supabase
       .from("saved_lessons")
       .select(
-        "id, notebook_id, title, problem, topic, layout, steps, audio_path, audio_duration_ms, saved_at"
+        "id, notebook_id, title, problem, topic, layout, steps, audio_path, audio_duration_ms, is_public, share_slug, saved_at"
       )
       .eq("user_id", userId)
       .order("saved_at", { ascending: false })
@@ -124,6 +124,8 @@ export async function syncFromCloud(
         typeof row.audio_duration_ms === "number"
           ? row.audio_duration_ms
           : undefined,
+      isPublic: Boolean(row.is_public),
+      shareSlug: row.share_slug ? String(row.share_slug) : undefined,
       savedAt: Number(row.saved_at),
     }));
     replaceSavedLessons(cloudLessons);
@@ -222,6 +224,8 @@ export async function upsertCloudSavedLesson(
     steps: lesson.steps,
     audio_path: lesson.audioPath ?? null,
     audio_duration_ms: lesson.audioDurationMs ?? null,
+    ...(typeof lesson.isPublic === "boolean" ? { is_public: lesson.isPublic } : {}),
+    ...(lesson.shareSlug ? { share_slug: lesson.shareSlug } : {}),
     saved_at: lesson.savedAt,
   });
 }

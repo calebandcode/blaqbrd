@@ -5,6 +5,8 @@ export interface SavedLesson extends BlackboardLesson {
   savedAt: number;
   notebookId?: string;
   audioPath?: string;
+  isPublic?: boolean;
+  shareSlug?: string;
 }
 
 const SAVED_LESSONS_STORAGE_KEY = "blaqbrd_saved_lessons_v1";
