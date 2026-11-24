@@ -100,7 +100,7 @@ export const DEMO_LESSONS: BlackboardLesson[] = [
   {
     id: "quadratic-factoring-demo",
     title: "Factoring a Quadratic",
-    problem: "Solve x^2 - 5x + 6 = 0",
+    problem: "Solve x² - 5x + 6 = 0",
     topic: "Quadratics",
     layout: "two-column",
     steps: [
@@ -225,7 +225,7 @@ export const DEMO_LESSONS: BlackboardLesson[] = [
   {
     id: "power-rule-demo",
     title: "Derivative: Power Rule",
-    problem: "Find f'(x) for f(x) = 3x^4 - 2x^2 + 5x",
+    problem: "Find f'(x) for f(x) = 3x⁴ - 2x² + 5x",
     topic: "Calculus",
     layout: "single",
     steps: [
@@ -322,7 +322,7 @@ export const DEMO_LESSONS: BlackboardLesson[] = [
   {
     id: "parabola-graph-demo",
     title: "Graphing a Parabola",
-    problem: "Graph y = x^2 - 4",
+    problem: "Graph y = x² - 4",
     topic: "Graphing",
     layout: "two-column",
     steps: [

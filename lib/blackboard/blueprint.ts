@@ -39,6 +39,17 @@ export function normalizeMathText(input: string): string {
     s = s.slice(1, -1).trim();
   }
 
+  // Convert Unicode superscripts (e.g. x², x⁴) to ^ syntax for the blackboard glyph engine
+  const SUP_MAP: Record<string, string> = {
+    "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4",
+    "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9",
+    "⁻": "-", "⁺": "+", "ⁿ": "n",
+  };
+  s = s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺ⁿ]+/g, (run) => {
+    const mapped = [...run].map((ch) => SUP_MAP[ch] ?? ch).join("");
+    return mapped.length > 1 ? `^{${mapped}}` : `^${mapped}`;
+  });
+
   // Replace common LaTeX commands with clean unicode symbols
   s = s
     .replace(/\\pm\b/g, "±")
