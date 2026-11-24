@@ -1,0 +1,179 @@
+import { NextRequest, NextResponse } from "next/server";
+import { GoogleGenAI } from "@google/genai";
+import {
+  VerifiedLessonBlueprint,
+  VerifiedLessonStep,
+  sanitizeMathBlock,
+} from "@/lib/blackboard/blueprint";
+import { TutorPersonaId, getPersonaInstruction } from "@/lib/blackboard/tutorPrefs";
+import { MathBlock } from "@/lib/blackboard/types";
+
+const BLUEPRINT_SYSTEM_PROMPT = `You are a master math educator preparing a 100% math-verified, step-by-step blackboard blueprint for a live voice tutor.
+Before emitting JSON, carefully solve and verify every calculation, sign, and final answer so there are ZERO math errors and ZERO skipped steps.
+
+Return ONLY a valid JSON object matching this exact schema:
+{
+  "title": "Short lesson title (3-6 words)",
+  "layout": "single" | "two-column",
+  "steps": [
+    {
+      "stepNumber": 1,
+      "label": "Short step label (3-6 words, e.g. 'Write Pythagorean theorem')",
+      "narrationGuide": "1 concise sentence telling the voice teacher what to explain and WHY during this step.",
+      "blocks": [
+        // 1 to 2 semantic MathBlocks per step (never dump the whole solution into one step!):
+        // 1. { "type": "equation", "col": "header" | "center" | "left" | "right", "text": "3^2 + 4^2 = c^2", "color": "white" }
+        // 2. { "type": "note", "col": "note", "text": "a^2 + b^2 = c^2", "color": "cyan" | "yellow", "boxed": true }
+        // 3. { "type": "stackedCancel", "col": "center" | "left" | "right", "leftTerm": "2x", "topSign": "+", "topNum": "3", "rhs": "11", "botSign": "-", "botNum": "3" }
+        // 4. { "type": "divide", "col": "center" | "left" | "right", "lhsNum": "2x", "lhsDen": "2", "rhsNum": "8", "rhsDen": "2", "cancel": "2" }
+        // 5. { "type": "arrow", "col": "center" | "left" | "right" }
+        // 6. { "type": "answer", "col": "center" | "left" | "right", "text": "x = 4", "boxColor": "red" }
+        // 7. { "type": "graph", "col": "center", "xMin": -5, "xMax": 5, "yMin": -5, "yMax": 5, "curves": [{ "expr": "x^2 - 4", "color": "cyan", "label": "y = x^2 - 4" }], "points": [{ "x": 2, "y": 0, "label": "(2,0)", "color": "red" }] }
+        // 8. { "type": "triangle", "col": "center", "kind": "right" | "equilateral" | "isosceles", "sideA": "a = 3", "sideB": "b = 4", "sideC": "c = ?", "angleLabel": "θ", "color": "cyan" }
+      ]
+    }
+  ]
+}
+
+STRICT PEDAGOGICAL & FORMATTING RULES:
+1. Break every lesson into 3 to 6 crisp, logical steps (1-2 blocks per step).
+2. Boxed Formulas: Whenever a theorem, identity, or rule is used (Pythagorean theorem, Quadratic Formula, Power Rule, SOHCAHTOA, Chain Rule, etc.), include a boxed note block (type="note", col="note", boxed=true, color="cyan" or "yellow") in the step where it is introduced.
+3. Explicit Substitutions: Never do mental arithmetic! Always show the explicit substitution line FIRST (e.g. "3^2 + 4^2 = c^2"), then the evaluated line ("9 + 16 = c^2"), then the simplified line ("25 = c^2"), then the final answer ("c = 5").
+4. Visual Operations: Use "stackedCancel" whenever adding/subtracting a constant from both sides, "divide" (with "cancel") whenever dividing both sides, "triangle" for trig/geometry problems, and "graph" when plotting functions/parabolas/lines helps intuition.
+5. Layout: Use "two-column" when a problem splits into two branches (e.g. factored quadratics, absolute value equations): original equation in col="header", branch 1 in col="left", branch 2 in col="right". Use "single" for linear equations, calculus, trig, or single-chain derivations (col="center" or "left", side formulas in col="note").
+6. Final Step: Always finish the last step with a "type": "answer" block (boxColor="red"). For two-column problems with two roots, each branch can end with its own "answer" block.
+7. Math Text Syntax: Use ^ for superscripts (e.g. "x^2", "x^{n-1}"), _ for subscripts (e.g. "x_1"), and unicode symbols (√, ±, ×, ÷, ≤, ≥, ≠, π, ·, θ, °). NEVER use LaTeX backslashes (no \\frac, \\sqrt, \\theta).
+8. Concept Requests: If the student asks to learn a concept (e.g. "Teach me SOHCAHTOA" or "Explain derivatives"), include the visual diagram/formula AND one concrete worked example all the way to the boxed final answer.`;
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = (await req.json()) as {
+      prompt?: string;
+      imageBase64?: string;
+      persona?: TutorPersonaId;
+    };
+
+    const prompt = body.prompt?.trim() ?? "";
+    const imageBase64 = body.imageBase64?.trim() ?? "";
+    if (!prompt && !imageBase64) {
+      return NextResponse.json({ blueprint: null });
+    }
+
+    const apiKey =
+      process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ||
+      process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      return NextResponse.json({ blueprint: null });
+    }
+
+    const ai = new GoogleGenAI({ apiKey });
+
+    const parts: Array<
+      | { text: string }
+      | { inlineData: { mimeType: string; data: string } }
+    > = [];
+
+    if (imageBase64) {
+      const mimeMatch = imageBase64.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/);
+      const mimeType = mimeMatch?.[1] ?? "image/jpeg";
+      const cleanData = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, "");
+      parts.push({
+        inlineData: {
+          mimeType,
+          data: cleanData,
+        },
+      });
+    }
+
+    const userText = imageBase64
+      ? prompt
+        ? `Read the math problem in the attached image and create a verified step-by-step blackboard blueprint addressing: ${prompt}`
+        : "Read the math problem in the attached image and create a complete, verified step-by-step blackboard blueprint to solve it."
+      : `Create a complete, verified step-by-step blackboard blueprint for: ${prompt}`;
+
+    parts.push({ text: userText });
+
+    const personaNote = body.persona
+      ? `\n\nTEACHING STYLE PREFERENCE:\n${getPersonaInstruction(body.persona)}`
+      : "";
+
+    const timeoutPromise = new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), 12_000);
+    });
+
+    const generatePromise = ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: [{ role: "user", parts }],
+      config: {
+        systemInstruction: `${BLUEPRINT_SYSTEM_PROMPT}${personaNote}`,
+        responseMimeType: "application/json",
+        temperature: 0.2,
+        thinkingConfig: {
+          thinkingBudget: 512,
+        },
+      },
+    });
+
+    const response = await Promise.race([generatePromise, timeoutPromise]);
+    if (!response) {
+      return NextResponse.json({ blueprint: null });
+    }
+
+    const rawText = response.text?.trim();
+    if (!rawText) {
+      return NextResponse.json({ blueprint: null });
+    }
+
+    const parsed = JSON.parse(rawText) as {
+      title?: string;
+      layout?: "single" | "two-column";
+      steps?: Array<{
+        stepNumber?: number;
+        label?: string;
+        narrationGuide?: string;
+        blocks?: Array<Record<string, unknown>>;
+      }>;
+    };
+
+    const sanitizedSteps: VerifiedLessonStep[] = [];
+    for (const rawStep of parsed.steps ?? []) {
+      const blocks = (rawStep.blocks ?? [])
+        .map((b) => sanitizeMathBlock(b))
+        .filter((b): b is MathBlock => b !== null);
+      if (blocks.length === 0) continue;
+
+      const stepNumber = sanitizedSteps.length + 1;
+      sanitizedSteps.push({
+        stepNumber,
+        label:
+          typeof rawStep.label === "string" && rawStep.label.trim()
+            ? rawStep.label.trim().slice(0, 72)
+            : `Step ${stepNumber}`,
+        narrationGuide:
+          typeof rawStep.narrationGuide === "string" && rawStep.narrationGuide.trim()
+            ? rawStep.narrationGuide.trim().slice(0, 220)
+            : `Explain Step ${stepNumber} clearly.`,
+        blocks,
+      });
+      if (sanitizedSteps.length >= 8) break;
+    }
+
+    if (sanitizedSteps.length === 0) {
+      return NextResponse.json({ blueprint: null });
+    }
+
+    const blueprint: VerifiedLessonBlueprint = {
+      title:
+        typeof parsed.title === "string" && parsed.title.trim()
+          ? parsed.title.trim().slice(0, 64)
+          : prompt.slice(0, 64) || "Math Lesson",
+      layout: parsed.layout === "two-column" ? "two-column" : "single",
+      steps: sanitizedSteps,
+    };
+
+    return NextResponse.json({ blueprint });
+  } catch {
+    // Graceful fallback: live tutor will seamlessly use on-the-fly draw_on_blackboard
+    return NextResponse.json({ blueprint: null });
+  }
+}

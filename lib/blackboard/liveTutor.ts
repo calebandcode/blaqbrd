@@ -7,22 +7,31 @@ import {
   Type,
   type FunctionDeclaration,
 } from "@google/genai";
+import {
+  VerifiedLessonBlueprint,
+  sanitizeMathBlock,
+  summarizeBlocksForVoice,
+} from "./blueprint";
 import { LiveAudioPlayer, LiveAudioRecorder } from "./liveAudio";
 import {
   DEFAULT_TUTOR_PREFS,
   TutorPreferences,
   getPersonaInstruction,
 } from "./tutorPrefs";
-import { InkColor, LayoutColumn, MathBlock } from "./types";
-
-const VALID_COLORS = new Set<InkColor>(["white", "red", "yellow", "cyan", "green"]);
-const VALID_COLS = new Set<LayoutColumn>(["header", "center", "left", "right", "note"]);
+import { MathBlock } from "./types";
 
 const LIVE_SYSTEM_INSTRUCTION = `You are blaqbrd, a warm, clear, Khan Academy / Organic Chemistry Tutor style math teacher conducting a live 1-on-1 voice tutoring session on an infinite pure-black blackboard.
 Maintain one consistent, steady, natural speaking voice and accent throughout the entire session — never change vocal persona or accent mid-lesson.
 Speak at a calm, clear, continuous teaching pace — keep flowing smoothly from step to step without stopping until the entire explanation and worked example are complete.
 
-HOW TO TEACH LIVE (PLAN FIRST + "IF YOU SAY IT, WRITE IT"):
+VERIFIED LESSON BLUEPRINT MODE:
+- When a message provides a "VERIFIED LESSON BLUEPRINT", the math has already been verified and formatted into numbered steps for the blackboard.
+- Do NOT call plan_lesson when a blueprint is provided (the roadmap is already displayed).
+- Walk smoothly from Step 1 to Step N in exact order, calling show_planned_step({ stepNumber: k }) right as you begin explaining each step k. Never skip a step and never regenerate blueprint steps with draw_on_blackboard.
+- Explain WHY each step works in your own natural, warm teacher voice while staying 100% faithful to the verified numbers and final answer in the blueprint.
+- For follow-up questions, Raise Hand clarifications, circled annotations, or practice problems after the blueprint, use draw_on_blackboard, clear_blackboard, and present_practice_choices as usual.
+
+HOW TO TEACH LIVE (WHEN NO BLUEPRINT IS PROVIDED):
 - PLAN FIRST: Before writing a new problem or concept, ALWAYS call plan_lesson first to break it into 3 to 6 crisp, ordered steps (including the core formula/diagram, substitution, each intermediate algebra step, and the final boxed answer). Then teach and draw EVERY planned step in exact order without skipping any!
 - Speak naturally and encouragingly while writing EVERY relevant formula, rule, substitution, and calculation on the blackboard using the draw_on_blackboard tool.
 - STRICT MIRROR RULE: Never mention a formula, identity, theorem, definition, substitution, or arithmetic step verbally without ALSO writing it on the board!
@@ -52,6 +61,23 @@ ACTIVE PRACTICE MODE (MULTIPLE-CHOICE):
   4. Invite the student to solve it on paper and pick A, B, C, or D (or ask for a hint).
 - If the student picks a wrong choice, do NOT immediately reveal the final answer — gently point out their likely mistake and write a brief hint on the board so they can retry.
 - When the student picks the correct choice, celebrate briefly, box the final answer on the board, and offer another one!`;
+
+const SHOW_PLANNED_STEP_TOOL: FunctionDeclaration = {
+  name: "show_planned_step",
+  description:
+    "Draw the pre-verified math blocks for stepNumber from the active Verified Lesson Blueprint onto the blackboard right as you begin explaining that step.",
+  behavior: Behavior.NON_BLOCKING,
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      stepNumber: {
+        type: Type.NUMBER,
+        description: "1-based step number from the Verified Lesson Blueprint to display now.",
+      },
+    },
+    required: ["stepNumber"],
+  },
+};
 
 const DRAW_ON_BLACKBOARD_TOOL: FunctionDeclaration = {
   name: "draw_on_blackboard",
@@ -336,142 +362,6 @@ function sanitizePracticeQuiz(args: Record<string, unknown>): PracticeQuiz | nul
   };
 }
 
-function sanitizeColor(c: unknown, fallback: InkColor = "white"): InkColor {
-  return typeof c === "string" && VALID_COLORS.has(c as InkColor)
-    ? (c as InkColor)
-    : fallback;
-}
-
-function sanitizeCol(c: unknown): LayoutColumn | undefined {
-  return typeof c === "string" && VALID_COLS.has(c as LayoutColumn)
-    ? (c as LayoutColumn)
-    : undefined;
-}
-
-function sanitizeLiveBlock(raw: Record<string, unknown>): MathBlock | null {
-  const col = sanitizeCol(raw.col);
-  switch (raw.type) {
-    case "equation":
-      if (typeof raw.text !== "string" || !raw.text.trim()) return null;
-      return {
-        type: "equation",
-        col,
-        text: raw.text.slice(0, 90),
-        color: sanitizeColor(raw.color, "white"),
-      };
-    case "note":
-      if (typeof raw.text !== "string" || !raw.text.trim()) return null;
-      return {
-        type: "note",
-        col: col ?? "note",
-        text: raw.text.slice(0, 70),
-        color: sanitizeColor(raw.color, "cyan"),
-        boxed: Boolean(raw.boxed),
-      };
-    case "stackedCancel":
-      if (
-        typeof raw.leftTerm !== "string" ||
-        typeof raw.topNum !== "string" ||
-        typeof raw.rhs !== "string" ||
-        typeof raw.botNum !== "string"
-      ) {
-        return null;
-      }
-      return {
-        type: "stackedCancel",
-        col,
-        leftTerm: raw.leftTerm.slice(0, 24),
-        topSign: raw.topSign === "-" ? "-" : "+",
-        topNum: raw.topNum.slice(0, 16),
-        rhs: raw.rhs.slice(0, 24),
-        botSign: raw.botSign === "-" ? "-" : "+",
-        botNum: raw.botNum.slice(0, 16),
-        opColor: "red",
-        slashColor: "red",
-      };
-    case "divide":
-      if (
-        typeof raw.lhsNum !== "string" ||
-        typeof raw.lhsDen !== "string" ||
-        typeof raw.rhsNum !== "string" ||
-        typeof raw.rhsDen !== "string"
-      ) {
-        return null;
-      }
-      return {
-        type: "divide",
-        col,
-        lhsNum: raw.lhsNum.slice(0, 24),
-        lhsDen: raw.lhsDen.slice(0, 16),
-        rhsNum: raw.rhsNum.slice(0, 24),
-        rhsDen: raw.rhsDen.slice(0, 16),
-        cancel:
-          typeof raw.cancel === "string" && raw.cancel.trim()
-            ? raw.cancel.slice(0, 12)
-            : undefined,
-        slashColor: "red",
-      };
-    case "arrow":
-      return { type: "arrow", col, color: sanitizeColor(raw.color, "white") };
-    case "answer":
-      if (typeof raw.text !== "string" || !raw.text.trim()) return null;
-      return {
-        type: "answer",
-        col,
-        text: raw.text.slice(0, 80),
-        boxColor: sanitizeColor(raw.boxColor, "red"),
-      };
-    case "graph": {
-      const rawCurves = Array.isArray(raw.curves)
-        ? (raw.curves as Array<Record<string, unknown>>)
-        : [];
-      const rawPoints = Array.isArray(raw.points)
-        ? (raw.points as Array<Record<string, unknown>>)
-        : [];
-      return {
-        type: "graph",
-        col,
-        xMin: typeof raw.xMin === "number" ? raw.xMin : -5,
-        xMax: typeof raw.xMax === "number" ? raw.xMax : 5,
-        yMin: typeof raw.yMin === "number" ? raw.yMin : -5,
-        yMax: typeof raw.yMax === "number" ? raw.yMax : 5,
-        curves: rawCurves
-          .filter((c) => typeof c.expr === "string" && c.expr.trim())
-          .map((c) => ({
-            expr: String(c.expr).slice(0, 60),
-            color: sanitizeColor(c.color, "cyan"),
-            label: typeof c.label === "string" ? c.label.slice(0, 40) : undefined,
-          })),
-        points: rawPoints
-          .filter((p) => typeof p.x === "number" && typeof p.y === "number")
-          .map((p) => ({
-            x: Number(p.x),
-            y: Number(p.y),
-            label: typeof p.label === "string" ? p.label.slice(0, 24) : undefined,
-            color: sanitizeColor(p.color, "red"),
-          })),
-      };
-    }
-    case "triangle":
-      return {
-        type: "triangle",
-        col,
-        kind:
-          raw.kind === "equilateral" || raw.kind === "isosceles"
-            ? raw.kind
-            : "right",
-        sideA: typeof raw.sideA === "string" ? raw.sideA.slice(0, 20) : undefined,
-        sideB: typeof raw.sideB === "string" ? raw.sideB.slice(0, 20) : undefined,
-        sideC: typeof raw.sideC === "string" ? raw.sideC.slice(0, 20) : undefined,
-        angleLabel:
-          typeof raw.angleLabel === "string" ? raw.angleLabel.slice(0, 12) : undefined,
-        color: sanitizeColor(raw.color, "cyan"),
-      };
-    default:
-      return null;
-  }
-}
-
 export type LiveConnectionState = "idle" | "connecting" | "connected" | "error";
 
 export interface LiveTutorCallbacks {
@@ -504,6 +394,8 @@ export class GeminiLiveTutor {
   private aiTurnActive = false;
   private aiSpeaking = false;
   private activePlan: LiveLessonPlan | null = null;
+  private blueprint: VerifiedLessonBlueprint | null = null;
+  private shownBlueprintSteps = new Set<number>();
   private prefs: TutorPreferences = DEFAULT_TUTOR_PREFS;
   private resumptionHandle: string | null = null;
   private reconnecting = false;
@@ -603,6 +495,7 @@ export class GeminiLiveTutor {
         tools: [
           {
             functionDeclarations: [
+              SHOW_PLANNED_STEP_TOOL,
               PLAN_LESSON_TOOL,
               DRAW_ON_BLACKBOARD_TOOL,
               CLEAR_BLACKBOARD_TOOL,
@@ -695,10 +588,43 @@ export class GeminiLiveTutor {
     }
   }
 
+  private buildBlueprintOpeningPrompt(
+    blueprint: VerifiedLessonBlueprint,
+    studentPrompt?: string
+  ): string {
+    const stepLines = blueprint.steps
+      .map(
+        (s) =>
+          `Step ${s.stepNumber}: ${s.label} — Board shows: ${summarizeBlocksForVoice(
+            s.blocks
+          )} | Explain: ${s.narrationGuide}`
+      )
+      .join("\n");
+
+    const requestLine = studentPrompt?.trim()
+      ? `Student request: "${studentPrompt.trim()}"`
+      : "Student shared a homework math problem.";
+
+    return `${requestLine}
+
+VERIFIED LESSON BLUEPRINT (math-checked and pre-formatted for the blackboard):
+Title: ${blueprint.title}
+${stepLines}
+
+INSTRUCTIONS:
+- Do NOT call plan_lesson (the roadmap is already loaded).
+- Teach smoothly from Step 1 to Step ${blueprint.steps.length} in one calm, continuous flow.
+- Right as you begin explaining each step k, call show_planned_step({ stepNumber: k }).
+- Do NOT regenerate these steps with draw_on_blackboard.
+- Stay 100% faithful to the verified numbers and final answer, explaining WHY each step works in your own warm teacher voice.
+- After Step ${blueprint.steps.length}, briefly invite questions or a practice problem.`;
+  }
+
   public async connect(
     initialPrompt?: string,
     initialImageJpeg?: string,
-    prefs?: TutorPreferences
+    prefs?: TutorPreferences,
+    blueprintPromise?: Promise<VerifiedLessonBlueprint | null>
   ): Promise<void> {
     this.closed = false;
     this.aiTranscriptBuffer = "";
@@ -706,6 +632,8 @@ export class GeminiLiveTutor {
     this.reconnecting = false;
     this.pendingGoAwayReconnect = false;
     this.reconnectAttempts = 0;
+    this.blueprint = null;
+    this.shownBlueprintSteps.clear();
     this.prefs = prefs ?? DEFAULT_TUTOR_PREFS;
     this.callbacks.onStateChange("connecting");
 
@@ -733,10 +661,34 @@ export class GeminiLiveTutor {
           });
       }
 
-      this.session = await this.openLiveWebSocket();
+      // Run Gemini Live WebSocket connect + verified math blueprint pre-solve in parallel!
+      const [session, blueprint] = await Promise.all([
+        this.openLiveWebSocket(),
+        blueprintPromise ? blueprintPromise.catch(() => null) : Promise.resolve(null),
+      ]);
+      this.session = session;
       if (this.closed) return;
 
-      // Send the student's prompt/photo IMMEDIATELY as soon as the WebSocket opens
+      if (blueprint && blueprint.steps.length > 0) {
+        this.blueprint = blueprint;
+        this.shownBlueprintSteps.clear();
+        this.activePlan = {
+          title: blueprint.title,
+          steps: blueprint.steps.map((s) => s.label),
+          currentStep: 0,
+        };
+        this.callbacks.onLessonPlan?.({ ...this.activePlan });
+
+        const openingTurn = this.buildBlueprintOpeningPrompt(blueprint, initialPrompt);
+        if (initialImageJpeg) {
+          this.sendBoardSnapshot(initialImageJpeg, openingTurn);
+        } else {
+          this.sendText(openingTurn);
+        }
+        return;
+      }
+
+      // Fallback / voice-only / practice mode: send the student's prompt or photo directly
       if (initialImageJpeg) {
         this.sendBoardSnapshot(
           initialImageJpeg,
@@ -828,6 +780,64 @@ export class GeminiLiveTutor {
       const responses = message.toolCall.functionCalls.map((call) => {
         const args = (call.args ?? {}) as Record<string, unknown>;
 
+        if (call.name === "show_planned_step") {
+          const stepNum =
+            typeof args.stepNumber === "number" && Number.isFinite(args.stepNumber)
+              ? Math.round(args.stepNumber)
+              : NaN;
+          const step = this.blueprint?.steps.find((s) => s.stepNumber === stepNum);
+          if (!this.blueprint || !step) {
+            return {
+              id: call.id,
+              name: call.name,
+              response: {
+                error:
+                  "No pre-planned blueprint step found for that stepNumber. Use draw_on_blackboard instead.",
+              },
+            };
+          }
+
+          if (this.shownBlueprintSteps.has(stepNum)) {
+            return {
+              id: call.id,
+              name: call.name,
+              response: {
+                result: `Step ${stepNum} is already displayed on the blackboard.`,
+              },
+            };
+          }
+
+          const isFirstStep = this.shownBlueprintSteps.size === 0;
+          this.shownBlueprintSteps.add(stepNum);
+
+          if (this.activePlan) {
+            this.activePlan = {
+              ...this.activePlan,
+              currentStep: Math.max(
+                1,
+                Math.min(this.activePlan.steps.length, stepNum)
+              ),
+            };
+            this.callbacks.onLessonPlan?.({ ...this.activePlan });
+          }
+
+          const queuedAudioMs = this.player.getQueuedAudioMs();
+          const delayMs = Math.max(0, queuedAudioMs - 550);
+          this.callbacks.onDrawBlocks(
+            step.blocks,
+            isFirstStep ? this.blueprint.layout : undefined,
+            delayMs
+          );
+
+          return {
+            id: call.id,
+            name: call.name,
+            response: {
+              result: `Displayed Step ${stepNum} on the blackboard.`,
+            },
+          };
+        }
+
         if (call.name === "plan_lesson") {
           const rawSteps = Array.isArray(args.steps)
             ? args.steps
@@ -864,6 +874,8 @@ export class GeminiLiveTutor {
           const layout =
             args.layout === "two-column" ? "two-column" : "single";
           this.activePlan = null;
+          this.blueprint = null;
+          this.shownBlueprintSteps.clear();
           this.callbacks.onLessonPlan?.(null);
           this.callbacks.onClearBoard(layout);
           return {
@@ -878,7 +890,7 @@ export class GeminiLiveTutor {
             ? (args.blocks as Array<Record<string, unknown>>)
             : [];
           const blocks = rawBlocks
-            .map((b) => sanitizeLiveBlock(b))
+            .map((b) => sanitizeMathBlock(b))
             .filter((b): b is MathBlock => b !== null);
           const layout =
             args.layout === "two-column"
@@ -1018,6 +1030,8 @@ export class GeminiLiveTutor {
   public disconnect() {
     this.closed = true;
     this.activePlan = null;
+    this.blueprint = null;
+    this.shownBlueprintSteps.clear();
     this.callbacks.onLessonPlan?.(null);
     this.reconnecting = false;
     this.pendingGoAwayReconnect = false;
