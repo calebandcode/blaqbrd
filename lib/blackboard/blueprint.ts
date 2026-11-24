@@ -227,7 +227,7 @@ function tryParseMatrixFromText(
       rm[1]
         .split(",")
         .slice(0, 4)
-        .map((cell) => normalizeMathText(cell).slice(0, 12))
+        .map((cell) => normalizeMathText(cell).slice(0, 32))
     )
     .filter((r) => r.length > 0);
   if (rows.length < 2) return null;
@@ -567,7 +567,7 @@ export function sanitizeMathBlock(raw: Record<string, unknown>): MathBlock | nul
             .filter((r): r is unknown[] => Array.isArray(r) && r.length > 0)
             .slice(0, 4)
             .map((r) =>
-              r.slice(0, 4).map((cell) => normalizeMathText(String(cell ?? "")).slice(0, 12))
+              r.slice(0, 4).map((cell) => normalizeMathText(String(cell ?? "")).slice(0, 32))
             )
         : [];
       if (rows.length === 0) return null;

@@ -1464,7 +1464,7 @@ export class SemanticLayoutCursor {
           for (const row of block.rows) {
             maxW = Math.max(maxW, measureGlyphText(row[ci] ?? "", size));
           }
-          colWidths.push(maxW + 24);
+          colWidths.push(maxW + 36);
         }
 
         const prefixW = block.prefix ? measureGlyphText(block.prefix, size) : 0;
