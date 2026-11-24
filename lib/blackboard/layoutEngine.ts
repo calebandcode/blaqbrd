@@ -270,16 +270,16 @@ export class SemanticLayoutCursor {
   private getColumnX(col: LayoutColumn): number {
     switch (col) {
       case "header":
-        return 95;
+        return this.layoutMode === "two-column" ? 95 : 200;
       case "left":
         return 95;
       case "right":
         return 660;
       case "note":
-        return 820;
+        return 800;
       case "center":
       default:
-        return this.layoutMode === "two-column" ? 95 : 290;
+        return this.layoutMode === "two-column" ? 95 : 200;
     }
   }
 
@@ -339,16 +339,18 @@ export class SemanticLayoutCursor {
 
     switch (block.type) {
       case "equation": {
-        const size = block.size ?? (col === "header" ? 56 : 50);
+        const size = block.size ?? (col === "header" ? 62 : 56);
         const textW = measureGlyphText(block.text, size);
         const rawX =
-          col === "header" ? Math.max(80, (BOARD_WIDTH - textW) / 2) : baseX;
+          col === "header" && this.layoutMode === "two-column"
+            ? Math.max(80, (BOARD_WIDTH - textW) / 2)
+            : baseX;
         const pos = this.resolveNonOverlappingPos(col, rawX, y, textW, size);
 
-        if (col === "header" || col === "left") {
+        if (col === "header" || col === "left" || col === "center") {
           this.headerMaxRightX = Math.max(this.headerMaxRightX, pos.x + textW);
         }
-        this.advanceY(col, pos.y - y + Math.round(size * 1.8));
+        this.advanceY(col, pos.y - y + Math.round(size * 1.72));
         return generateGlyphStrokes(
           block.text,
           pos.x,
@@ -356,16 +358,16 @@ export class SemanticLayoutCursor {
           size,
           resolveColor(block.color),
           rng,
-          3.9
+          4.2
         );
       }
 
       case "note": {
-        const size = 34;
+        const size = 38;
         const color = resolveColor(block.color ?? "cyan");
         const textW = measureGlyphText(block.text, size);
         const textH = size;
-        const boxPadX = block.boxed ? 16 : 0;
+        const boxPadX = block.boxed ? 18 : 0;
         const boxPadY = block.boxed ? 12 : 0;
 
         const pos = this.resolveNonOverlappingPos(
@@ -383,7 +385,7 @@ export class SemanticLayoutCursor {
           size,
           color,
           rng,
-          3.1
+          3.3
         );
 
         if (block.boxed) {
@@ -405,7 +407,7 @@ export class SemanticLayoutCursor {
       }
 
       case "stackedCancel": {
-        const size = 50;
+        const size = 56;
         const mainColor = resolveColor("white");
         const opColor = resolveColor(block.opColor ?? "red");
         const slashColor = resolveColor(block.slashColor ?? "red");
@@ -492,7 +494,7 @@ export class SemanticLayoutCursor {
       }
 
       case "divide": {
-        const size = 46;
+        const size = 50;
         const mainColor = resolveColor("white");
         const slashColor = resolveColor(block.slashColor ?? "red");
 
@@ -630,7 +632,7 @@ export class SemanticLayoutCursor {
       }
 
       case "fraction": {
-        const size = 44;
+        const size = 48;
         const mainColor = resolveColor(block.color ?? "white");
         const boxColor = resolveColor(block.boxColor ?? "red");
         const prefixW = block.prefix ? measureGlyphText(block.prefix, size) : 0;
@@ -651,7 +653,9 @@ export class SemanticLayoutCursor {
         const totalH = innerH + padY * 2;
 
         const rawX =
-          col === "header" ? Math.max(80, (BOARD_WIDTH - totalW) / 2) : baseX;
+          col === "header" && this.layoutMode === "two-column"
+            ? Math.max(80, (BOARD_WIDTH - totalW) / 2)
+            : baseX;
         const pos = this.resolveNonOverlappingPos(col, rawX, y, totalW, totalH);
 
         const contentLeft = pos.x + padX;
@@ -752,12 +756,12 @@ export class SemanticLayoutCursor {
       }
 
       case "answer": {
-        const size = 52;
+        const size = 58;
         const textColor = resolveColor("white");
         const boxColor = resolveColor(block.boxColor ?? "red");
         const textW = measureGlyphText(block.text, size);
         const textH = size;
-        const padX = 22;
+        const padX = 24;
         const padY = 14;
         const boxW = textW + padX * 2;
         const boxH = textH + padY * 2;
@@ -768,7 +772,7 @@ export class SemanticLayoutCursor {
 
         this.advanceY(col, pos.y + boxH - y + 28);
         return [
-          ...generateGlyphStrokes(block.text, textX, textY, size, textColor, rng, 4.0),
+          ...generateGlyphStrokes(block.text, textX, textY, size, textColor, rng, 4.3),
           ...makeBoxStrokes(pos.x, pos.y, boxW, boxH, boxColor, rng),
         ];
       }

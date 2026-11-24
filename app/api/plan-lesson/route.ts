@@ -45,7 +45,7 @@ Return ONLY a valid JSON object matching this exact schema:
 STRICT PEDAGOGICAL & FORMATTING RULES:
 1. ALWAYS Write the Problem First (Step 1): Step 1 MUST ALWAYS write the original problem, equation, integral, or matrix cleanly at the top of the board (col="header", using type="equation", "fraction", or "matrix") BEFORE introducing formulas or doing any solving! Never jump straight into solving without putting the exact problem on the board first. (For conceptual requests like "Teach me SOHCAHTOA", Step 1 writes the topic heading/worked-example setup cleanly at the top.)
 2. Break every lesson into 4 to 7 crisp, logical steps (1-2 blocks per step, starting with Step 1 = write the given problem).
-3. Boxed Formulas: Whenever a theorem, identity, or rule is used (Pythagorean theorem, Quadratic Formula, Power Rule, SOHCAHTOA, Chain Rule, etc.), include a boxed note block (type="note", col="note", boxed=true, color="cyan" or "yellow") in the step where it is introduced.
+3. Keep the Board Alive with Colored Side Notes: Whenever you mention a formula, rule, GCF, coefficient list (e.g. "a = 2, b = -5, c = -3"), or factoring pair check (e.g. "GCF = 4", "× → +6, + → -5", "(-2)(-3) = 6"), ALWAYS jot a short cyan or yellow side note (type="note", col="note", boxed=true for formulas, boxed=false for scratch checks) in that step! Never let the voice explain mental math for 15 seconds while the board sits frozen.
 4. Explicit Substitutions: Never do mental arithmetic! Always show the explicit substitution line FIRST (e.g. "3^2 + 4^2 = c^2"), then the evaluated line ("9 + 16 = c^2"), then the simplified line ("25 = c^2"), then the final answer ("c = 5").
 5. Rich Visual Math Vocabulary:
    - Use "fraction" for stacked fractions (Quadratic Formula, rational expressions, trig ratios like sin(θ) = Opposite / Hypotenuse, derivatives/integrals with fractions) instead of ugly flat inline slashes!
@@ -55,10 +55,11 @@ STRICT PEDAGOGICAL & FORMATTING RULES:
    - Use "triangle" for right/geometry triangles and "circle" for unit-circle trig or circle geometry (radius/diameter/angle).
    - Use "matrix" for matrices, systems of equations, and determinants.
    - Use "graph" when plotting functions helps intuition — include "shade" for definite integrals (area under a curve) and "asymptotes" for rational/log/trig functions.
-5. Layout: Use "two-column" when a problem splits into two branches (e.g. factored quadratics, absolute value equations): original equation in col="header", branch 1 in col="left", branch 2 in col="right". Use "single" for linear equations, calculus, trig, or single-chain derivations (col="center" or "left", side formulas in col="note").
-6. Final Step: Always finish the last step with a "type": "answer" block (boxColor="red"). For two-column problems with two roots, each branch can end with its own "answer" block.
-7. Math Text Syntax: Use ^ for superscripts (e.g. "x^2", "x^{n-1}"), _ for subscripts (e.g. "x_1"), and unicode symbols (√, ±, ×, ÷, ≤, ≥, ≠, π, ·, θ, °). NEVER write "sqrt(...)", "frac(...)", LaTeX backslashes (\\frac, \\sqrt, \\pm), or inline "[[a,b],[c,d]]" inside equation/note text — ALWAYS use the "fraction" block for stacked fractions, unicode "√" for square roots, and the "matrix" block (with brackets="square" for matrices like A = [...] and brackets="det" for determinants) for matrices!
-8. Concept Requests: If the student asks to learn a concept (e.g. "Teach me SOHCAHTOA" or "Explain derivatives"), include the visual diagram/formula AND one concrete worked example all the way to the boxed final answer.`;
+6. Layout: Use "two-column" when a problem splits into two branches (e.g. factored quadratics, absolute value equations): original equation in col="header", branch 1 in col="left", branch 2 in col="right". Use "single" for linear equations, calculus, trig, or single-chain derivations (col="center" or "left", side formulas/scratch checks in col="note").
+7. Final Step (NO Duplicate Final Line!): Always finish the last step with a "type": "answer" block (boxColor="red"). NEVER write the exact same final simplified expression as a plain "equation" right before the boxed "answer" block — go directly to "type": "answer" for the final result! For two-column problems with two roots, each branch ends with its own "answer" block.
+8. Crisp Pacing: Keep each step's narrationGuide to 1 short, clear sentence (~12–20 words) so the teacher speaks briskly while chalk writes every 4–7 seconds.
+9. Math Text Syntax: Use ^ for superscripts (e.g. "x^2", "x^{n-1}"), _ for subscripts (e.g. "x_1"), and unicode symbols (√, ±, ×, ÷, ≤, ≥, ≠, π, ·, θ, °). NEVER write "sqrt(...)", "frac(...)", LaTeX backslashes (\\frac, \\sqrt, \\pm), or inline "[[a,b],[c,d]]" inside equation/note text — ALWAYS use the "fraction" block for stacked fractions, unicode "√" for square roots, and the "matrix" block (with brackets="square" for matrices like A = [...] and brackets="det" for determinants) for matrices!
+10. Concept Requests: If the student asks to learn a concept (e.g. "Teach me SOHCAHTOA" or "Explain derivatives"), include the visual diagram/formula AND one concrete worked example all the way to the boxed final answer.`;
 
 export async function POST(req: NextRequest) {
   try {
@@ -185,6 +186,26 @@ export async function POST(req: NextRequest) {
 
     if (sanitizedSteps.length === 0) {
       return NextResponse.json({ blueprint: null });
+    }
+
+    // Deterministic guard: never repeat the exact final answer as a plain equation right before the red box
+    if (sanitizedSteps.length >= 2) {
+      const lastStep = sanitizedSteps[sanitizedSteps.length - 1];
+      const prevStep = sanitizedSteps[sanitizedSteps.length - 2];
+      const finalAnswer = lastStep.blocks.find((b) => b.type === "answer");
+      if (finalAnswer && finalAnswer.type === "answer") {
+        const norm = (s: string) => s.replace(/^[=\s]+/, "").replace(/\s+/g, "").toLowerCase();
+        const ansNorm = norm(finalAnswer.text);
+        prevStep.blocks = prevStep.blocks.filter(
+          (b) => !(b.type === "equation" && norm(b.text) === ansNorm)
+        );
+        if (prevStep.blocks.length === 0) {
+          sanitizedSteps.splice(sanitizedSteps.length - 2, 1);
+          sanitizedSteps.forEach((st, idx) => {
+            st.stepNumber = idx + 1;
+          });
+        }
+      }
     }
 
     const blueprint: VerifiedLessonBlueprint = {
