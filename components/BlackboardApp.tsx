@@ -30,6 +30,7 @@ import {
 import { BlackboardCameraController } from "@/lib/blackboard/cameraController";
 import { BoardRect } from "@/lib/blackboard/layoutEngine";
 import { VoiceNarrator } from "@/lib/blackboard/voiceNarrator";
+import { VerifiedLessonBlueprint } from "@/lib/blackboard/blueprint";
 import {
   GeminiLiveTutor,
   LiveConnectionState,
@@ -964,7 +965,16 @@ export default function BlackboardApp() {
         },
         onLessonPlan: (plan) => {
           setLivePlan(plan);
-          if (!plan) setPlanExpanded(false);
+          if (!plan) {
+            setPlanExpanded(false);
+          } else {
+            const rec = liveRecordingRef.current;
+            if (rec && !rec.hasCustomTitle && plan.title.trim()) {
+              rec.title = plan.title.trim().slice(0, 80);
+              rec.problem = plan.title.trim().slice(0, 80);
+              rec.hasCustomTitle = true;
+            }
+          }
         },
         onAiSpeakingChange: (speaking) => {
           setAiSpeaking(speaking);
@@ -983,7 +993,39 @@ export default function BlackboardApp() {
       liveAudioRecorderRef.current = audioRec;
 
       setShowTutorSettings(false);
-      await tutor.connect(initialPrompt, initialImageJpeg, tutorPrefs);
+
+      // Pre-solve typed prompts / worksheet items / homework photos into a verified blueprint
+      // in parallel with Gemini 3.8 Live WebSocket handshake + mic warm-up.
+      const shouldPlanBlueprint =
+        !isInternalPractice &&
+        (Boolean(initialPrompt?.trim()) || Boolean(initialImageJpeg));
+      const blueprintPromise: Promise<VerifiedLessonBlueprint | null> | undefined =
+        shouldPlanBlueprint
+          ? fetch("/api/plan-lesson", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                prompt: initialPrompt?.trim() || undefined,
+                imageBase64: initialImageJpeg || undefined,
+                persona: tutorPrefs.persona,
+              }),
+            })
+              .then(async (res) => {
+                if (!res.ok) return null;
+                const data = (await res.json()) as {
+                  blueprint?: VerifiedLessonBlueprint | null;
+                };
+                return data.blueprint ?? null;
+              })
+              .catch(() => null)
+          : undefined;
+
+      await tutor.connect(
+        initialPrompt,
+        initialImageJpeg,
+        tutorPrefs,
+        blueprintPromise
+      );
     },
     [flushLiveRecording, getNarrator, pushCompiledToExcalidraw, tutorPrefs, voiceEnabled]
   );
