@@ -193,8 +193,25 @@ export default function AuthModal({
                 className="mt-0.5 h-3.5 w-3.5 shrink-0 cursor-pointer accent-white"
               />
               <span>
-                I confirm that I am 18 years or older and eligible to create a
-                blaqbrd account.
+                I confirm that I am 18 years or older and agree to the{" "}
+                <a
+                  href="/terms"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-zinc-200 underline underline-offset-2 hover:text-white"
+                >
+                  Terms
+                </a>{" "}
+                and{" "}
+                <a
+                  href="/privacy"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-zinc-200 underline underline-offset-2 hover:text-white"
+                >
+                  Privacy Policy
+                </a>
+                .
               </span>
             </label>
           )}

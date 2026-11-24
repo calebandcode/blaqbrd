@@ -930,6 +930,9 @@ export default function BlackboardApp() {
             setErrorMsg(err);
             setLiveState("idle");
             setIsRequestingPractice(false);
+            if (!authUserIdRef.current && err.includes("free guest sessions")) {
+              setAuthModalMode("signup");
+            }
           } else if (state === "idle") {
             setIsRequestingPractice(false);
           }
@@ -2222,8 +2225,15 @@ export default function BlackboardApp() {
             </div>
           </main>
 
-          <p className="pointer-events-none fixed inset-x-0 bottom-4 z-20 text-center text-[11px] text-zinc-500">
-            blaqbrd is AI and can make mistakes.
+          <p className="fixed inset-x-0 bottom-4 z-20 text-center text-[11px] text-zinc-500">
+            blaqbrd is AI and can make mistakes.{" · "}
+            <a href="/terms" className="transition hover:text-zinc-300">
+              Terms
+            </a>
+            {" · "}
+            <a href="/privacy" className="transition hover:text-zinc-300">
+              Privacy
+            </a>
           </p>
         </>
       )}
@@ -2600,8 +2610,15 @@ export default function BlackboardApp() {
             </div>
           </main>
 
-          <p className="pointer-events-none fixed inset-x-0 bottom-4 z-20 text-center text-[11px] text-zinc-500">
-            blaqbrd is AI and can make mistakes.
+          <p className="fixed inset-x-0 bottom-4 z-20 text-center text-[11px] text-zinc-500">
+            blaqbrd is AI and can make mistakes.{" · "}
+            <a href="/terms" className="transition hover:text-zinc-300">
+              Terms
+            </a>
+            {" · "}
+            <a href="/privacy" className="transition hover:text-zinc-300">
+              Privacy
+            </a>
           </p>
         </>
       )}

@@ -2,10 +2,12 @@ import { NextResponse } from "next/server";
 import { GoogleGenAI } from "@google/genai";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { PLAN_LIMIT_SECONDS } from "@/lib/blackboard/cloudSync";
+import { consumeGuestIpRateLimit } from "@/lib/rateLimit";
 
 export const LIVE_MODEL = "gemini-3.8-live";
+const GUEST_DAILY_SESSION_LIMIT = 2;
 
-export async function POST() {
+export async function POST(request: Request) {
   try {
     const apiKey =
       process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ||
@@ -67,6 +69,25 @@ export async function POST() {
         } else {
           remainingSeconds = PLAN_LIMIT_SECONDS.free;
         }
+      }
+    }
+
+    // Enforce daily per-IP cap for unauthenticated guests to protect Gemini API costs
+    if (isGuest) {
+      const allowed = await consumeGuestIpRateLimit(
+        request.headers,
+        "live-token",
+        GUEST_DAILY_SESSION_LIMIT
+      );
+      if (!allowed) {
+        return NextResponse.json(
+          {
+            error:
+              "You've used your 2 free guest sessions for today. Sign up free for 15 live minutes every month!",
+            code: "GUEST_LIMIT_EXCEEDED",
+          },
+          { status: 429 }
+        );
       }
     }
 
