@@ -1,5 +1,7 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { connection } from "next/server";
 import SharedLessonPlayer from "@/components/SharedLessonPlayer";
 import { fetchPublicSharedLesson } from "@/lib/blackboard/publicLessons";
 
@@ -39,7 +41,8 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   };
 }
 
-export default async function SharedLessonPage({ params }: PageProps) {
+async function SharedLessonLoader({ params }: PageProps) {
+  await connection();
   const { slug } = await params;
   const shared = await fetchPublicSharedLesson(slug);
 
@@ -67,5 +70,21 @@ export default async function SharedLessonPage({ params }: PageProps) {
 
   return (
     <SharedLessonPlayer lesson={shared.lesson} audioUrl={shared.audioUrl} />
+  );
+}
+
+export default function SharedLessonPage({ params }: PageProps) {
+  return (
+    <Suspense
+      fallback={
+        <main className="flex min-h-screen items-center justify-center bg-black text-zinc-400">
+          <span className="font-excalifont text-base">
+            Loading chalk replay...
+          </span>
+        </main>
+      }
+    >
+      <SharedLessonLoader params={params} />
+    </Suspense>
   );
 }
