@@ -43,10 +43,11 @@ Return ONLY a valid JSON object matching this exact schema:
 }
 
 STRICT PEDAGOGICAL & FORMATTING RULES:
-1. Break every lesson into 3 to 6 crisp, logical steps (1-2 blocks per step).
-2. Boxed Formulas: Whenever a theorem, identity, or rule is used (Pythagorean theorem, Quadratic Formula, Power Rule, SOHCAHTOA, Chain Rule, etc.), include a boxed note block (type="note", col="note", boxed=true, color="cyan" or "yellow") in the step where it is introduced.
-3. Explicit Substitutions: Never do mental arithmetic! Always show the explicit substitution line FIRST (e.g. "3^2 + 4^2 = c^2"), then the evaluated line ("9 + 16 = c^2"), then the simplified line ("25 = c^2"), then the final answer ("c = 5").
-4. Rich Visual Math Vocabulary:
+1. ALWAYS Write the Problem First (Step 1): Step 1 MUST ALWAYS write the original problem, equation, integral, or matrix cleanly at the top of the board (col="header", using type="equation", "fraction", or "matrix") BEFORE introducing formulas or doing any solving! Never jump straight into solving without putting the exact problem on the board first. (For conceptual requests like "Teach me SOHCAHTOA", Step 1 writes the topic heading/worked-example setup cleanly at the top.)
+2. Break every lesson into 4 to 7 crisp, logical steps (1-2 blocks per step, starting with Step 1 = write the given problem).
+3. Boxed Formulas: Whenever a theorem, identity, or rule is used (Pythagorean theorem, Quadratic Formula, Power Rule, SOHCAHTOA, Chain Rule, etc.), include a boxed note block (type="note", col="note", boxed=true, color="cyan" or "yellow") in the step where it is introduced.
+4. Explicit Substitutions: Never do mental arithmetic! Always show the explicit substitution line FIRST (e.g. "3^2 + 4^2 = c^2"), then the evaluated line ("9 + 16 = c^2"), then the simplified line ("25 = c^2"), then the final answer ("c = 5").
+5. Rich Visual Math Vocabulary:
    - Use "fraction" for stacked fractions (Quadratic Formula, rational expressions, trig ratios like sin(θ) = Opposite / Hypotenuse, derivatives/integrals with fractions) instead of ugly flat inline slashes!
    - Use "stackedCancel" whenever adding/subtracting a constant from both sides, and "divide" (with "cancel") whenever dividing both sides.
    - Use "numberLine" for inequalities, intervals, absolute value inequalities, and sign charts.
