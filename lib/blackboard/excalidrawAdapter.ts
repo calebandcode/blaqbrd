@@ -282,9 +282,7 @@ export class ExcalidrawStrokeCache {
     completedCount: number;
   } {
     const elements: ExcalidrawBoardElement[] = [];
-    const itemStepIndices: number[] = [];
     let activeElement: ExcalidrawBoardElement | null = null;
-    let activeStepIndex = -1;
     let completedCount = 0;
 
     for (const item of compiled.items) {
@@ -299,7 +297,6 @@ export class ExcalidrawStrokeCache {
             this.completedCache.set(item.id, cached);
           }
           elements.push(cached);
-          itemStepIndices.push(item.stepIndex);
           completedCount++;
         } else {
           const chars = [...item.text];
@@ -319,9 +316,7 @@ export class ExcalidrawStrokeCache {
 
           const el = createTextElement(item, visibleText, ver);
           elements.push(el);
-          itemStepIndices.push(item.stepIndex);
           activeElement = el;
-          activeStepIndex = item.stepIndex;
         }
       } else {
         if (currentTimeMs >= item.endTime) {
@@ -332,7 +327,6 @@ export class ExcalidrawStrokeCache {
             this.completedCache.set(item.id, cached);
           }
           elements.push(cached);
-          itemStepIndices.push(item.stepIndex);
           completedCount++;
         } else {
           const progress =
@@ -345,26 +339,8 @@ export class ExcalidrawStrokeCache {
             this.activeVersions.set(item.id, nextVer);
             const el = createFreeDrawElement(item, sliced, nextVer);
             elements.push(el);
-            itemStepIndices.push(item.stepIndex);
             activeElement = el;
-            activeStepIndex = item.stepIndex;
           }
-        }
-      }
-    }
-
-    // Focus Spotlight: while actively writing a step, gently dim earlier completed steps to 48%
-    // so the student's eye locks onto the active chalk; returns to 100% automatically when done.
-    if (activeElement && activeStepIndex > 0) {
-      for (let i = 0; i < elements.length; i++) {
-        if (itemStepIndices[i] < activeStepIndex) {
-          const el = elements[i];
-          elements[i] = {
-            ...el,
-            opacity: 48,
-            version: el.version + 1,
-            versionNonce: (el.versionNonce + 31) % 2147483647,
-          };
         }
       }
     }

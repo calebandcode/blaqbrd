@@ -683,7 +683,7 @@ ${stepLines}
 INSTRUCTIONS:
 - Do NOT call plan_lesson (the roadmap is already loaded).${roadmapTip}
 - Teach smoothly from Step 1 to Step ${blueprint.steps.length} in one calm, continuous flow.
-- Call ONLY ONE show_planned_step({ stepNumber: k }) at a time: call it right as you start explaining Step k, then finish speaking your full 1-2 sentence explanation of Step k aloud (saying the key math out loud) BEFORE calling show_planned_step for Step k+1. NEVER batch multiple show_planned_step calls in the same breath!
+- ALWAYS call show_planned_step({ stepNumber: k }) IMMEDIATELY BEFORE explaining Step k (never wait until after you finish speaking!). Follow the exact rhythm: call show_planned_step(1) → explain Step 1 → call show_planned_step(2) → explain Step 2 → ... through Step ${blueprint.steps.length}, so the chalk writes in real time AS you explain each step.
 - Do NOT regenerate these steps with draw_on_blackboard.
 - Stay 100% faithful to the verified numbers and final answer, explaining WHY each step works in your own warm teacher voice.
 - After Step ${blueprint.steps.length}, briefly invite questions or a practice problem.`;

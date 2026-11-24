@@ -63,6 +63,8 @@ export function normalizeMathText(input: string): string {
     .replace(/\\theta\b/g, "θ")
     .replace(/\\infty\b/g, "∞")
     .replace(/\^\{\\circ\}|\^\\circ|\\circ\b/g, "°")
+    .replace(/\\q?quad\b/g, "  ")
+    .replace(/\\[,;:!]/g, " ")
     .replace(/\\left\b|\\right\b/g, "");
 
   // Iteratively convert nested \sqrt{...} and sqrt(...) innermost-out -> √(...)

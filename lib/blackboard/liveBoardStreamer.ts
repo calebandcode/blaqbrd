@@ -87,52 +87,20 @@ export class LiveBoardStreamer {
       this.setLayout(layout);
     }
 
-    const PEN_SPEED_PX_PER_SEC = 560;
-    const BASE_PIECE_GAP_MS = 38;
-    const BLOCK_GAP_MS = 200;
-    const MAX_BLOCK_DURATION_MS = 2800;
+    const PEN_SPEED_PX_PER_SEC = 490;
+    const PIECE_GAP_MS = 44;
+    const BLOCK_GAP_MS = 230;
 
-    const clampedDelay = Math.max(40, Math.min(8000, delayMs));
-    let t = Math.max(this.currentTime + clampedDelay, this.lastEndTime + 80);
+    const clampedDelay = Math.max(40, Math.min(1800, delayMs));
+    let t = Math.max(this.currentTime + clampedDelay, this.lastEndTime + 85);
 
     for (const block of blocks) {
       const bId = ++this.blockCounter;
       const pieces = this.cursor.layoutBlock(block, this.rng);
 
-      // Pre-compute natural per-piece durations so huge equations auto-pace to stay synced with voice
-      const planned = pieces.map((piece) => {
+      pieces.forEach((piece, pieceIdx) => {
         if (piece.kind === "text") {
-          return {
-            piece,
-            duration: Math.max(100, piece.text.length * 50),
-            cumulativeLengths: [] as number[],
-            totalLength: 0,
-          };
-        }
-        const cumulativeLengths: number[] = [0];
-        let totalLength = 0;
-        for (let i = 1; i < piece.points.length; i++) {
-          totalLength += Math.hypot(
-            piece.points[i].x - piece.points[i - 1].x,
-            piece.points[i].y - piece.points[i - 1].y
-          );
-          cumulativeLengths.push(totalLength);
-        }
-        const speed = PEN_SPEED_PX_PER_SEC * (piece.speedMult ?? 1);
-        const duration = Math.max(52, Math.min(540, (totalLength / speed) * 1000));
-        return { piece, duration, cumulativeLengths, totalLength };
-      });
-
-      const rawTotal =
-        planned.reduce((sum, p) => sum + p.duration, 0) +
-        Math.max(0, planned.length - 1) * BASE_PIECE_GAP_MS;
-      const timeScale =
-        rawTotal > MAX_BLOCK_DURATION_MS ? MAX_BLOCK_DURATION_MS / rawTotal : 1;
-      const gapMs = Math.max(10, Math.round(BASE_PIECE_GAP_MS * timeScale));
-
-      planned.forEach(({ piece, duration, cumulativeLengths, totalLength }, pieceIdx) => {
-        const scaledDur = Math.max(24, Math.round(duration * timeScale));
-        if (piece.kind === "text") {
+          const duration = Math.max(110, piece.text.length * 55);
           this.items.push({
             kind: "text",
             id: `live-${bId}-${pieceIdx}`,
@@ -144,11 +112,22 @@ export class LiveBoardStreamer {
             color: piece.color,
             stepIndex: bId,
             startTime: t,
-            endTime: t + scaledDur,
+            endTime: t + duration,
           });
-          t += scaledDur + gapMs;
+          t += duration + PIECE_GAP_MS;
         } else {
           if (piece.points.length < 2) return;
+          const cumulativeLengths: number[] = [0];
+          let totalLength = 0;
+          for (let i = 1; i < piece.points.length; i++) {
+            totalLength += Math.hypot(
+              piece.points[i].x - piece.points[i - 1].x,
+              piece.points[i].y - piece.points[i - 1].y
+            );
+            cumulativeLengths.push(totalLength);
+          }
+          const speed = PEN_SPEED_PX_PER_SEC * (piece.speedMult ?? 1);
+          const duration = Math.max(58, Math.min(590, (totalLength / speed) * 1000));
           this.items.push({
             kind: "stroke",
             id: `live-${bId}-${pieceIdx}`,
@@ -159,9 +138,9 @@ export class LiveBoardStreamer {
             baseWidth: piece.baseWidth,
             stepIndex: bId,
             startTime: t,
-            endTime: t + scaledDur,
+            endTime: t + duration,
           });
-          t += scaledDur + gapMs;
+          t += duration + PIECE_GAP_MS;
         }
       });
 
