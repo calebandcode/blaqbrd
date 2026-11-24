@@ -104,6 +104,19 @@ const ExcalidrawBlackboard = dynamic(
 );
 
 const SPEEDS = [0.5, 1, 1.5, 2] as const;
+
+/** Keep live captions compact (latest 1–2 lines) like real subtitles so they never cover the board. */
+function getRollingCaption(text: string, maxChars = 135): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean.length <= maxChars) return clean;
+  const tail = clean.slice(clean.length - maxChars);
+  const sentenceBreak = tail.search(/[.!?]\s+/);
+  if (sentenceBreak >= 0 && sentenceBreak < maxChars * 0.55) {
+    return tail.slice(sentenceBreak + 2).trim();
+  }
+  const spaceIdx = tail.indexOf(" ");
+  return spaceIdx > 0 ? `…${tail.slice(spaceIdx + 1).trim()}` : `…${tail.trim()}`;
+}
 const CHALK_COLORS: InkColor[] = ["white", "red", "yellow", "cyan", "green"];
 const CHALK_SIZES = [
   { label: "Thin", width: 1, dotClass: "h-1.5 w-1.5" },
@@ -2812,31 +2825,31 @@ export default function BlackboardApp() {
             </div>
           )}
 
-          {/* Live / Step Explanation Caption in Excalifont */}
+          {/* Live / Step Explanation Caption in Excalifont (compact 2-line rolling subtitle) */}
           {showCaption && !handRaised && (
             <>
               {isLiveActive && liveCaption && (
-                <div className="pointer-events-auto flex max-w-2xl items-center gap-3 rounded-2xl border border-zinc-800/80 bg-zinc-950/90 px-4 py-2.5 backdrop-blur-md">
+                <div className="pointer-events-auto flex max-w-2xl items-center gap-3 rounded-2xl border border-zinc-800/80 bg-zinc-950/90 px-4 py-2 backdrop-blur-md">
                   <span
                     className={`h-2 w-2 shrink-0 rounded-full ${liveState === "connected"
                       ? "animate-pulse bg-emerald-400"
                       : "animate-pulse bg-amber-400"
                       }`}
                   />
-                  <p className="font-excalifont text-base leading-snug tracking-wide text-zinc-200 sm:text-lg">
-                    {liveCaption}
+                  <p className="line-clamp-2 font-excalifont text-sm leading-snug tracking-wide text-zinc-200 sm:text-base">
+                    {getRollingCaption(liveCaption)}
                   </p>
                 </div>
               )}
 
               {!isLiveActive && lesson && activeStep && (
-                <div className="pointer-events-auto flex max-w-2xl items-start gap-3 rounded-2xl border border-zinc-800/80 bg-zinc-950/90 px-4 py-2.5 backdrop-blur-md">
-                  <span className="mt-1 shrink-0 rounded-md bg-zinc-800 px-2 py-0.5 font-mono text-[11px] font-semibold text-zinc-300">
+                <div className="pointer-events-auto flex max-w-2xl items-start gap-3 rounded-2xl border border-zinc-800/80 bg-zinc-950/90 px-4 py-2 backdrop-blur-md">
+                  <span className="mt-0.5 shrink-0 rounded-md bg-zinc-800 px-2 py-0.5 font-mono text-[11px] font-semibold text-zinc-300">
                     {frameState.currentStepIndex + 1}/{lesson.steps.length}
                   </span>
-                  <p className="font-excalifont text-base leading-snug tracking-wide text-zinc-200 sm:text-lg">
+                  <p className="line-clamp-2 font-excalifont text-sm leading-snug tracking-wide text-zinc-200 sm:text-base">
                     <span className="text-white">{activeStep.title}: </span>
-                    {activeStep.explanation}
+                    {getRollingCaption(activeStep.explanation, 150)}
                   </p>
                 </div>
               )}

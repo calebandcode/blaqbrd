@@ -384,11 +384,11 @@ export default function SharedLessonPlayer({
       {started && (
         <footer className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex flex-col items-center gap-3 px-4">
           {activeStep && !isFinished && (
-            <div className="pointer-events-auto flex max-w-2xl items-start gap-3 rounded-2xl border border-zinc-800/80 bg-zinc-950/90 px-4 py-2.5 backdrop-blur-md">
-              <span className="mt-1 shrink-0 rounded-md bg-zinc-800 px-2 py-0.5 font-mono text-[11px] font-semibold text-zinc-300">
+            <div className="pointer-events-auto flex max-w-2xl items-start gap-3 rounded-2xl border border-zinc-800/80 bg-zinc-950/90 px-4 py-2 backdrop-blur-md">
+              <span className="mt-0.5 shrink-0 rounded-md bg-zinc-800 px-2 py-0.5 font-mono text-[11px] font-semibold text-zinc-300">
                 {frameState.currentStepIndex + 1}/{lesson.steps.length}
               </span>
-              <p className="font-excalifont text-base leading-snug tracking-wide text-zinc-200 sm:text-lg">
+              <p className="line-clamp-2 font-excalifont text-sm leading-snug tracking-wide text-zinc-200 sm:text-base">
                 <span className="text-white">{activeStep.title}: </span>
                 {activeStep.explanation}
               </p>
