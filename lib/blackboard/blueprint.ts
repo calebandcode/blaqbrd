@@ -52,6 +52,8 @@ export function normalizeMathText(input: string): string {
 
   // Replace common LaTeX commands with clean unicode symbols
   s = s
+    .replace(/\\int\b/g, "∫")
+    .replace(/\\sum\b/g, "∑")
     .replace(/\\pm\b/g, "±")
     .replace(/\\times\b/g, "×")
     .replace(/\\cdot\b/g, "·")
@@ -59,8 +61,13 @@ export function normalizeMathText(input: string): string {
     .replace(/\\leq?\b/g, "≤")
     .replace(/\\geq?\b/g, "≥")
     .replace(/\\neq?\b/g, "≠")
+    .replace(/\\approx\b/g, "≈")
+    .replace(/\\to\b|\\rightarrow\b/g, "→")
     .replace(/\\pi\b/g, "π")
     .replace(/\\theta\b/g, "θ")
+    .replace(/\\alpha\b/g, "α")
+    .replace(/\\beta\b/g, "β")
+    .replace(/\\Delta\b/g, "Δ")
     .replace(/\\infty\b/g, "∞")
     .replace(/\^\{\\circ\}|\^\\circ|\\circ\b/g, "°")
     .replace(/\\q?quad\b/g, "  ")
@@ -83,9 +90,20 @@ export function normalizeMathText(input: string): string {
   // Catch any stray bare "sqrt " (e.g. "sqrt 1 + 2i√19") so literal "sqrt" never appears
   s = s.replace(/\\?sqrt\b\s*/gi, "√");
 
-  // Convert any remaining nested \frac{a}{b} or frac(a, b) into (a)/(b)
-  s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1)/($2)");
-  s = s.replace(/\bfrac\(\s*([^,()]+?)\s*,\s*([^()]+?)\s*\)/gi, "($1)/($2)");
+  // Convert any remaining nested \frac{a}{b} or frac(a, b) into clean a/b (parens only if multi-term)
+  const formatInlineFrac = (a: string, b: string) => {
+    const num = a.trim();
+    const den = b.trim();
+    const nStr = /^[a-zA-Z0-9πθ]+$/.test(num) ? num : `(${num})`;
+    const dStr = /^[a-zA-Z0-9πθ]+$/.test(den) ? den : `(${den})`;
+    return `${nStr}/${dStr}`;
+  };
+  s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, (_m, a: string, b: string) =>
+    formatInlineFrac(a, b)
+  );
+  s = s.replace(/\bfrac\(\s*([^,()]+?)\s*,\s*([^()]+?)\s*\)/gi, (_m, a: string, b: string) =>
+    formatInlineFrac(a, b)
+  );
 
   // Collapse extra spaces
   return s.replace(/\s{2,}/g, " ").trim();

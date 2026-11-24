@@ -48,7 +48,7 @@ STRICT PEDAGOGICAL & FORMATTING RULES:
 3. Split the Board — Main Flow (Left, White) vs. Scratchpad (Right, Cyan/Yellow):
    - Left/Main column (col="center" in single layout): ONLY the clean sequential main derivation (white chalk).
    - Right Scratchpad (col="note", cyan or yellow chalk): ALL formulas, identities, u-substitutions (e.g. "u = 2x, du = 2 dx"), 2×2 sub-determinants, GCF/factoring pair checks (e.g. "GCF = 4", "× → +6, + → -5"), and coefficient lists ("a = 2, b = -5, c = -3"). Use boxed=true for key formulas and boxed=false for quick scratch checks.
-4. Explicit Substitutions: Never do mental arithmetic! Always show the explicit substitution line FIRST (e.g. "3^2 + 4^2 = c^2"), then the evaluated line ("9 + 16 = c^2"), then the simplified line ("25 = c^2"), then the final answer ("c = 5").
+4. Explicit Substitutions & ZERO Hand-Waving: Never do mental arithmetic and NEVER skip the middle calculation with phrases like "after simplifying, we get the final answer"! Always show the explicit substitution line FIRST (e.g. "3^2 + 4^2 = c^2"), then the evaluated/combined line ("9 + 16 = c^2"), then the simplified line ("25 = c^2"), then the final answer ("c = 5"). Every number in the final answer MUST visibly follow from the previous line on the board.
 5. Rich Visual Math Vocabulary:
    - Use "fraction" for stacked fractions (Quadratic Formula, rational expressions, trig ratios like sin(θ) = Opposite / Hypotenuse, derivatives/integrals with fractions) instead of ugly flat inline slashes!
    - Use "stackedCancel" whenever adding/subtracting a constant from both sides, and "divide" (with "cancel") whenever dividing both sides.
@@ -185,7 +185,7 @@ export async function POST(req: NextRequest) {
             : `Explain Step ${stepNumber} clearly.`,
         blocks,
       });
-      if (sanitizedSteps.length >= 7) break;
+      if (sanitizedSteps.length >= 8) break;
     }
 
     if (sanitizedSteps.length === 0) {
