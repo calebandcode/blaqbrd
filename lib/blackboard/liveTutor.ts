@@ -42,7 +42,7 @@ HOW TO TEACH LIVE (WHEN NO BLUEPRINT IS PROVIDED):
 - Break solutions into clean single-step calls (ideally 1 block per draw_on_blackboard call right as you explain that specific step — never batch future steps ahead of your spoken explanation) so the student watches the pen write each step right as you say it.
 - Use layout="two-column" when a problem splits into two branches (like factored quadratics): put the original equation in col="header", solve branch 1 top-to-bottom in col="left", then branch 2 in col="right".
 - Use layout="single" for linear equations, derivatives, or single-chain derivations (col="center" or col="left", and col="note" for side formulas/hints).
-- Use block type="stackedCancel" whenever adding/subtracting a constant from both sides, type="divide" when dividing both sides (with cancel set to the cancelled factor), type="graph" to plot coordinate planes/parabolas/lines/trig curves/points, type="triangle" for geometry/trigonometry triangles, and type="answer" to box the final answer in red!
+- Use block type="fraction" for stacked fractions, type="stackedCancel" when adding/subtracting a constant from both sides, type="divide" when dividing both sides (with cancel set to the cancelled factor), type="graph" (with optional shade & asymptotes) for plots/integrals, type="triangle" for triangles, type="circle" for unit circles/geometry, type="numberLine" for inequalities/intervals, type="table" for value/sign tables, type="matrix" for matrices/determinants, and type="answer" to box the final answer in red!
 - Use ^ for superscripts (e.g. "x^2", "x^{n-1}") and unicode symbols (√, ±, ×, ÷, ≤, ≥, ≠, π, ·). Never use LaTeX backslashes.
 - Call clear_blackboard before starting a completely new problem.
 - If the student circles or draws something on the board and shares a snapshot, look closely at their annotation and address what they circled directly!
@@ -105,7 +105,7 @@ const DRAW_ON_BLACKBOARD_TOOL: FunctionDeclaration = {
             type: {
               type: Type.STRING,
               description:
-                'One of: "equation", "note", "stackedCancel", "divide", "arrow", "answer", "graph", "triangle".',
+                'One of: "equation", "note", "stackedCancel", "divide", "fraction", "arrow", "answer", "graph", "triangle", "numberLine", "table", "circle", "matrix".',
             },
             col: {
               type: Type.STRING,
@@ -191,16 +191,18 @@ const DRAW_ON_BLACKBOARD_TOOL: FunctionDeclaration = {
             },
             points: {
               type: Type.ARRAY,
-              description: 'For "graph": key points to plot (e.g. [{ x: 2, y: 0, label: "(2,0)", color: "red" }]).',
+              description: 'For "graph": [{ x, y, label?, color? }]. For "numberLine": [{ value, style: "open"|"closed", label?, color? }]. For "circle": [{ angleDeg, label?, color? }].',
               items: {
                 type: Type.OBJECT,
                 properties: {
                   x: { type: Type.NUMBER },
                   y: { type: Type.NUMBER },
+                  value: { type: Type.NUMBER },
+                  style: { type: Type.STRING },
+                  angleDeg: { type: Type.NUMBER },
                   label: { type: Type.STRING },
                   color: { type: Type.STRING },
                 },
-                required: ["x", "y"],
               },
             },
             kind: {
@@ -210,7 +212,68 @@ const DRAW_ON_BLACKBOARD_TOOL: FunctionDeclaration = {
             sideA: { type: Type.STRING, description: 'For "triangle": left/vertical side label (e.g. "a = 3").' },
             sideB: { type: Type.STRING, description: 'For "triangle": bottom/base side label (e.g. "b = 4").' },
             sideC: { type: Type.STRING, description: 'For "triangle": hypotenuse/right side label (e.g. "c = ?").' },
-            angleLabel: { type: Type.STRING, description: 'For "triangle": angle label (e.g. "30°" or "θ").' },
+            angleLabel: { type: Type.STRING, description: 'For "triangle" or "circle": angle label (e.g. "30°" or "θ").' },
+            prefix: { type: Type.STRING, description: 'For "fraction" or "matrix": optional left prefix (e.g. "x =" or "A =").' },
+            numerator: { type: Type.STRING, description: 'For "fraction": top expression.' },
+            denominator: { type: Type.STRING, description: 'For "fraction": bottom expression.' },
+            suffix: { type: Type.STRING, description: 'For "fraction" or "matrix": optional right suffix.' },
+            min: { type: Type.NUMBER, description: 'For "numberLine": minimum value (default -5).' },
+            max: { type: Type.NUMBER, description: 'For "numberLine": maximum value (default 5).' },
+            label: { type: Type.STRING, description: 'For "numberLine": optional title/inequality label.' },
+            intervals: {
+              type: Type.ARRAY,
+              description: 'For "numberLine": shaded intervals [{ from?: number, to?: number, color?: string }].',
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  from: { type: Type.NUMBER },
+                  to: { type: Type.NUMBER },
+                  color: { type: Type.STRING },
+                },
+              },
+            },
+            title: { type: Type.STRING, description: 'For "table": optional title.' },
+            headers: {
+              type: Type.ARRAY,
+              description: 'For "table": column header strings.',
+              items: { type: Type.STRING },
+            },
+            rows: {
+              type: Type.ARRAY,
+              description: 'For "table" or "matrix": 2D array of cell strings.',
+              items: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+            },
+            brackets: { type: Type.STRING, description: 'For "matrix": "square" or "det".' },
+            radiusLabel: { type: Type.STRING, description: 'For "circle": radius label (e.g. "r = 5").' },
+            diameterLabel: { type: Type.STRING, description: 'For "circle": diameter label.' },
+            angleDeg: { type: Type.NUMBER, description: 'For "circle": angle in degrees for radius/arc.' },
+            showAxes: { type: Type.BOOLEAN, description: 'For "circle": true for Unit Circle axes.' },
+            shade: {
+              type: Type.OBJECT,
+              description: 'For "graph": shaded area under curve { expr, from, to, color }.',
+              properties: {
+                expr: { type: Type.STRING },
+                from: { type: Type.NUMBER },
+                to: { type: Type.NUMBER },
+                color: { type: Type.STRING },
+              },
+            },
+            asymptotes: {
+              type: Type.ARRAY,
+              description: 'For "graph": dashed asymptotes [{ axis: "x"|"y", value, label?, color? }].',
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  axis: { type: Type.STRING },
+                  value: { type: Type.NUMBER },
+                  label: { type: Type.STRING },
+                  color: { type: Type.STRING },
+                },
+              },
+            },
           },
           required: ["type"],
         },

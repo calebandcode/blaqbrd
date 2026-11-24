@@ -26,6 +26,39 @@ export interface GraphPoint {
   color?: InkColor;
 }
 
+export interface GraphShade {
+  expr: string;
+  from: number;
+  to: number;
+  color?: InkColor;
+}
+
+export interface GraphAsymptote {
+  axis: "x" | "y";
+  value: number;
+  label?: string;
+  color?: InkColor;
+}
+
+export interface NumberLinePoint {
+  value: number;
+  style: "open" | "closed";
+  label?: string;
+  color?: InkColor;
+}
+
+export interface NumberLineInterval {
+  from?: number;
+  to?: number;
+  color?: InkColor;
+}
+
+export interface CirclePoint {
+  angleDeg: number;
+  label?: string;
+  color?: InkColor;
+}
+
 export type MathBlock =
   | {
       type: "equation";
@@ -64,6 +97,17 @@ export type MathBlock =
       slashColor?: InkColor;
     }
   | {
+      type: "fraction";
+      col?: LayoutColumn;
+      prefix?: string;
+      numerator: string;
+      denominator: string;
+      suffix?: string;
+      color?: InkColor;
+      boxed?: boolean;
+      boxColor?: InkColor;
+    }
+  | {
       type: "arrow";
       col?: LayoutColumn;
       color?: InkColor;
@@ -83,6 +127,8 @@ export type MathBlock =
       yMax?: number;
       curves?: GraphCurve[];
       points?: GraphPoint[];
+      shade?: GraphShade;
+      asymptotes?: GraphAsymptote[];
     }
   | {
       type: "triangle";
@@ -92,6 +138,44 @@ export type MathBlock =
       sideB?: string;
       sideC?: string;
       angleLabel?: string;
+      color?: InkColor;
+    }
+  | {
+      type: "numberLine";
+      col?: LayoutColumn;
+      min?: number;
+      max?: number;
+      points?: NumberLinePoint[];
+      intervals?: NumberLineInterval[];
+      label?: string;
+    }
+  | {
+      type: "table";
+      col?: LayoutColumn;
+      title?: string;
+      headers: string[];
+      rows: string[][];
+      headerColor?: InkColor;
+      color?: InkColor;
+    }
+  | {
+      type: "circle";
+      col?: LayoutColumn;
+      radiusLabel?: string;
+      diameterLabel?: string;
+      angleDeg?: number;
+      angleLabel?: string;
+      showAxes?: boolean;
+      points?: CirclePoint[];
+      color?: InkColor;
+    }
+  | {
+      type: "matrix";
+      col?: LayoutColumn;
+      prefix?: string;
+      brackets?: "square" | "det";
+      rows: string[][];
+      suffix?: string;
       color?: InkColor;
     };
 

@@ -629,6 +629,113 @@ export class SemanticLayoutCursor {
         return pieces;
       }
 
+      case "fraction": {
+        const size = 44;
+        const mainColor = resolveColor(block.color ?? "white");
+        const boxColor = resolveColor(block.boxColor ?? "red");
+        const prefixW = block.prefix ? measureGlyphText(block.prefix, size) : 0;
+        const numW = measureGlyphText(block.numerator, size);
+        const denW = measureGlyphText(block.denominator, size);
+        const suffixW = block.suffix ? measureGlyphText(block.suffix, size) : 0;
+
+        const barW = Math.max(numW, denW) + 28;
+        const gap = 18;
+        const padX = block.boxed ? 20 : 0;
+        const padY = block.boxed ? 14 : 0;
+        const innerW =
+          (prefixW > 0 ? prefixW + gap : 0) +
+          barW +
+          (suffixW > 0 ? gap + suffixW : 0);
+        const innerH = Math.round(size * 1.15) + Math.round(size * 0.24) + size;
+        const totalW = innerW + padX * 2;
+        const totalH = innerH + padY * 2;
+
+        const rawX =
+          col === "header" ? Math.max(80, (BOARD_WIDTH - totalW) / 2) : baseX;
+        const pos = this.resolveNonOverlappingPos(col, rawX, y, totalW, totalH);
+
+        const contentLeft = pos.x + padX;
+        const numY = pos.y + padY;
+        const barY = numY + Math.round(size * 1.15);
+        const denY = barY + Math.round(size * 0.24);
+        const fracLeft = contentLeft + (prefixW > 0 ? prefixW + gap : 0);
+        const fracCenterX = fracLeft + barW / 2;
+
+        const pieces: LaidOutPiece[] = [];
+        if (block.prefix) {
+          pieces.push(
+            ...generateGlyphStrokes(
+              block.prefix,
+              contentLeft,
+              barY - Math.round(size * 0.52),
+              size,
+              mainColor,
+              rng,
+              3.8
+            )
+          );
+        }
+
+        pieces.push(
+          ...generateGlyphStrokes(
+            block.numerator,
+            fracCenterX - numW / 2,
+            numY,
+            size,
+            mainColor,
+            rng,
+            3.8
+          ),
+          {
+            kind: "stroke",
+            points: generateHandLine(
+              fracLeft,
+              barY,
+              fracLeft + barW,
+              barY + 1,
+              1.4,
+              rng
+            ),
+            color: mainColor,
+            baseWidth: 3.5,
+            speedMult: 1.5,
+          },
+          ...generateGlyphStrokes(
+            block.denominator,
+            fracCenterX - denW / 2,
+            denY,
+            size,
+            mainColor,
+            rng,
+            3.8
+          )
+        );
+
+        if (block.suffix) {
+          pieces.push(
+            ...generateGlyphStrokes(
+              block.suffix,
+              fracLeft + barW + gap,
+              barY - Math.round(size * 0.52),
+              size,
+              mainColor,
+              rng,
+              3.8
+            )
+          );
+        }
+
+        if (block.boxed) {
+          pieces.push(...makeBoxStrokes(pos.x, pos.y, totalW, totalH, boxColor, rng));
+        }
+
+        if (col === "header" || col === "left") {
+          this.headerMaxRightX = Math.max(this.headerMaxRightX, pos.x + totalW);
+        }
+        this.advanceY(col, pos.y + totalH - y + 32);
+        return pieces;
+      }
+
       case "arrow": {
         const color = resolveColor(block.color ?? "white");
         const pos = this.resolveNonOverlappingPos(col, baseX + 120, y, 40, 58);
@@ -728,6 +835,77 @@ export class SemanticLayoutCursor {
             baseWidth: 2.2,
             speedMult: 3.5,
           });
+        }
+
+        // Optional shaded area under a curve (e.g. definite integrals)
+        if (block.shade) {
+          const shadeFn = compileMathExpression(block.shade.expr);
+          const shadeColor = resolveColor(block.shade.color ?? "green");
+          const sFrom = Math.max(xMin, Math.min(block.shade.from, block.shade.to));
+          const sTo = Math.min(xMax, Math.max(block.shade.from, block.shade.to));
+          if (sTo > sFrom) {
+            const hatchCount = 16;
+            for (let i = 1; i < hatchCount; i++) {
+              const mx = sFrom + (i / hatchCount) * (sTo - sFrom);
+              const my = shadeFn(mx);
+              if (!Number.isFinite(my)) continue;
+              const px = toPxX(mx);
+              const pyTop = Math.max(gy, Math.min(gy + graphH, toPxY(my)));
+              if (Math.abs(pyTop - zeroY) < 4) continue;
+              pieces.push({
+                kind: "stroke",
+                points: generateHandLine(px, zeroY, px, pyTop, 0.7, rng),
+                color: shadeColor,
+                baseWidth: 2.2,
+                speedMult: 3.8,
+              });
+            }
+          }
+        }
+
+        // Optional dashed vertical/horizontal asymptotes
+        for (const asym of block.asymptotes ?? []) {
+          const asymColor = resolveColor(asym.color ?? "yellow");
+          const dashCount = 9;
+          if (asym.axis === "x") {
+            const px = toPxX(asym.value);
+            if (px < gx || px > gx + graphW) continue;
+            for (let d = 0; d < dashCount; d++) {
+              const yA = gy + (d / dashCount) * graphH;
+              const yB = gy + ((d + 0.55) / dashCount) * graphH;
+              pieces.push({
+                kind: "stroke",
+                points: generateHandLine(px, yA, px, yB, 0.5, rng),
+                color: asymColor,
+                baseWidth: 2.4,
+                speedMult: 3.6,
+              });
+            }
+            if (asym.label) {
+              pieces.push(
+                ...generateGlyphStrokes(asym.label, px + 6, gy + 4, 20, asymColor, rng, 2.5)
+              );
+            }
+          } else {
+            const py = toPxY(asym.value);
+            if (py < gy || py > gy + graphH) continue;
+            for (let d = 0; d < dashCount; d++) {
+              const xA = gx + (d / dashCount) * graphW;
+              const xB = gx + ((d + 0.55) / dashCount) * graphW;
+              pieces.push({
+                kind: "stroke",
+                points: generateHandLine(xA, py, xB, py, 0.5, rng),
+                color: asymColor,
+                baseWidth: 2.4,
+                speedMult: 3.6,
+              });
+            }
+            if (asym.label) {
+              pieces.push(
+                ...generateGlyphStrokes(asym.label, gx + graphW - 56, py - 24, 20, asymColor, rng, 2.5)
+              );
+            }
+          }
         }
 
         // Plot each math curve smoothly left-to-right (splitting across asymptotes / bounds)
@@ -902,6 +1080,462 @@ export class SemanticLayoutCursor {
         }
 
         this.advanceY(col, pos.y + triH - y + 28);
+        return pieces;
+      }
+
+      case "numberLine": {
+        const lineW = 440;
+        const lineH = 128;
+        const min = block.min ?? -5;
+        const max = block.max !== undefined && block.max > min ? block.max : min + 10;
+        const span = Math.max(1, max - min);
+        const axisColor = resolveColor("white");
+
+        const pos = this.resolveNonOverlappingPos(col, baseX, y, lineW, lineH);
+        const lx = pos.x + 16;
+        const usableW = lineW - 32;
+        const axisY = pos.y + 62;
+        const toPx = (val: number) =>
+          lx + Math.max(0, Math.min(1, (val - min) / span)) * usableW;
+
+        const pieces: LaidOutPiece[] = [
+          // Main horizontal axis with arrows on both ends
+          { kind: "stroke", points: generateHandLine(lx - 14, axisY, lx + usableW + 14, axisY, 1.3, rng), color: axisColor, baseWidth: 3.0, speedMult: 1.8 },
+          { kind: "stroke", points: generateHandLine(lx - 4, axisY - 7, lx - 14, axisY, 0.7, rng), color: axisColor, baseWidth: 2.8, speedMult: 2.4 },
+          { kind: "stroke", points: generateHandLine(lx - 4, axisY + 7, lx - 14, axisY, 0.7, rng), color: axisColor, baseWidth: 2.8, speedMult: 2.4 },
+          { kind: "stroke", points: generateHandLine(lx + usableW + 4, axisY - 7, lx + usableW + 14, axisY, 0.7, rng), color: axisColor, baseWidth: 2.8, speedMult: 2.4 },
+          { kind: "stroke", points: generateHandLine(lx + usableW + 4, axisY + 7, lx + usableW + 14, axisY, 0.7, rng), color: axisColor, baseWidth: 2.8, speedMult: 2.4 },
+        ];
+
+        // Integer tick marks and numeric labels
+        const step = span > 12 ? Math.ceil(span / 8) : 1;
+        for (let t = Math.ceil(min); t <= Math.floor(max); t += step) {
+          const px = toPx(t);
+          const lbl = String(t);
+          const lblW = measureGlyphText(lbl, 20);
+          pieces.push(
+            { kind: "stroke", points: generateHandLine(px, axisY - 7, px, axisY + 7, 0.4, rng), color: axisColor, baseWidth: 2.4, speedMult: 3.5 },
+            ...generateGlyphStrokes(lbl, px - lblW / 2, axisY + 14, 20, axisColor, rng, 2.4)
+          );
+        }
+
+        // Bold colored solution intervals / rays
+        for (const iv of block.intervals ?? []) {
+          const ivColor = resolveColor(iv.color ?? "cyan");
+          const x1 = iv.from !== undefined ? toPx(iv.from) : lx - 12;
+          const x2 = iv.to !== undefined ? toPx(iv.to) : lx + usableW + 12;
+          pieces.push({
+            kind: "stroke",
+            points: generateHandLine(x1, axisY, x2, axisY, 1.1, rng),
+            color: ivColor,
+            baseWidth: 5.6,
+            speedMult: 1.6,
+          });
+          if (iv.from === undefined) {
+            pieces.push(
+              { kind: "stroke", points: generateHandLine(lx - 2, axisY - 9, lx - 14, axisY, 0.6, rng), color: ivColor, baseWidth: 3.6, speedMult: 2.2 },
+              { kind: "stroke", points: generateHandLine(lx - 2, axisY + 9, lx - 14, axisY, 0.6, rng), color: ivColor, baseWidth: 3.6, speedMult: 2.2 }
+            );
+          }
+          if (iv.to === undefined) {
+            pieces.push(
+              { kind: "stroke", points: generateHandLine(lx + usableW + 2, axisY - 9, lx + usableW + 14, axisY, 0.6, rng), color: ivColor, baseWidth: 3.6, speedMult: 2.2 },
+              { kind: "stroke", points: generateHandLine(lx + usableW + 2, axisY + 9, lx + usableW + 14, axisY, 0.6, rng), color: ivColor, baseWidth: 3.6, speedMult: 2.2 }
+            );
+          }
+        }
+
+        // Open (○) or Closed (●) boundary circles
+        for (const pt of block.points ?? []) {
+          const px = toPx(pt.value);
+          const ptColor = resolveColor(pt.color ?? "red");
+          const ringPts: Array<[number, number]> = [];
+          const r = 8;
+          for (let a = 0; a <= 12; a++) {
+            const ang = (a / 12) * Math.PI * 2;
+            ringPts.push([px + Math.cos(ang) * r, axisY + Math.sin(ang) * r]);
+          }
+          pieces.push({
+            kind: "stroke",
+            points: smoothPolyline(ringPts, 0.4, rng),
+            color: ptColor,
+            baseWidth: pt.style === "closed" ? 4.4 : 3.4,
+            speedMult: 2.4,
+          });
+          if (pt.style === "closed") {
+            const innerPts: Array<[number, number]> = [];
+            for (let a = 0; a <= 8; a++) {
+              const ang = (a / 8) * Math.PI * 2;
+              innerPts.push([px + Math.cos(ang) * 3.5, axisY + Math.sin(ang) * 3.5]);
+            }
+            pieces.push({
+              kind: "stroke",
+              points: smoothPolyline(innerPts, 0.3, rng),
+              color: ptColor,
+              baseWidth: 5.0,
+              speedMult: 3.0,
+            });
+          }
+          if (pt.label) {
+            const lw = measureGlyphText(pt.label, 22);
+            pieces.push(
+              ...generateGlyphStrokes(pt.label, px - lw / 2, axisY - 38, 22, ptColor, rng, 2.7)
+            );
+          }
+        }
+
+        if (block.label) {
+          pieces.push(
+            ...generateGlyphStrokes(block.label, lx, pos.y + 4, 26, resolveColor("yellow"), rng, 2.9)
+          );
+        }
+
+        this.advanceY(col, pos.y + lineH - y + 24);
+        return pieces;
+      }
+
+      case "table": {
+        const fontSize = 28;
+        const headerColor = resolveColor(block.headerColor ?? "cyan");
+        const cellColor = resolveColor(block.color ?? "white");
+        const lineColor = resolveColor("white");
+        const numCols = block.headers.length;
+        const colWidths = block.headers.map((h, ci) => {
+          let maxW = measureGlyphText(h, fontSize);
+          for (const row of block.rows) {
+            const cell = row[ci] ?? "";
+            maxW = Math.max(maxW, measureGlyphText(cell, fontSize));
+          }
+          return Math.max(76, Math.min(180, maxW + 38));
+        });
+
+        const tableW = colWidths.reduce((a, b) => a + b, 0);
+        const titleH = block.title ? 38 : 0;
+        const rowH = 44;
+        const tableH = titleH + rowH * (1 + block.rows.length);
+
+        const pos = this.resolveNonOverlappingPos(col, baseX, y, tableW + 12, tableH + 10);
+        const tx = pos.x + 6;
+        const topY = pos.y + titleH;
+        const pieces: LaidOutPiece[] = [];
+
+        if (block.title) {
+          pieces.push(
+            ...generateGlyphStrokes(block.title, tx, pos.y, 26, resolveColor("yellow"), rng, 2.9)
+          );
+        }
+
+        // Column X offsets
+        const colX: number[] = [];
+        let acc = tx;
+        for (const w of colWidths) {
+          colX.push(acc);
+          acc += w;
+        }
+
+        // Header text
+        for (let ci = 0; ci < numCols; ci++) {
+          const hw = measureGlyphText(block.headers[ci], fontSize);
+          pieces.push(
+            ...generateGlyphStrokes(
+              block.headers[ci],
+              colX[ci] + (colWidths[ci] - hw) / 2,
+              topY + 6,
+              fontSize,
+              headerColor,
+              rng,
+              3.2
+            )
+          );
+        }
+
+        // Horizontal header divider
+        pieces.push({
+          kind: "stroke",
+          points: generateHandLine(tx, topY + rowH, tx + tableW, topY + rowH + 1, 1.3, rng),
+          color: lineColor,
+          baseWidth: 3.2,
+          speedMult: 1.7,
+        });
+
+        // Vertical dividers between columns
+        for (let ci = 1; ci < numCols; ci++) {
+          pieces.push({
+            kind: "stroke",
+            points: generateHandLine(colX[ci], topY, colX[ci], topY + rowH * (1 + block.rows.length), 1.2, rng),
+            color: lineColor,
+            baseWidth: 2.6,
+            speedMult: 1.9,
+          });
+        }
+
+        // Row values
+        block.rows.forEach((row, ri) => {
+          const ry = topY + rowH * (ri + 1) + 8;
+          for (let ci = 0; ci < numCols; ci++) {
+            const val = row[ci] ?? "";
+            if (!val) continue;
+            const cw = measureGlyphText(val, fontSize);
+            pieces.push(
+              ...generateGlyphStrokes(
+                val,
+                colX[ci] + (colWidths[ci] - cw) / 2,
+                ry,
+                fontSize,
+                cellColor,
+                rng,
+                3.0
+              )
+            );
+          }
+        });
+
+        this.advanceY(col, pos.y + tableH - y + 30);
+        return pieces;
+      }
+
+      case "circle": {
+        const boxW = 320;
+        const boxH = 276;
+        const r = 92;
+        const color = resolveColor(block.color ?? "cyan");
+        const labelColor = resolveColor("white");
+
+        const pos = this.resolveNonOverlappingPos(col, baseX + 10, y, boxW, boxH);
+        const cx = pos.x + boxW / 2;
+        const cy = pos.y + boxH / 2;
+        const pieces: LaidOutPiece[] = [];
+
+        // Optional Unit Circle coordinate axes
+        if (block.showAxes) {
+          const axisLen = r + 28;
+          pieces.push(
+            { kind: "stroke", points: generateHandLine(cx - axisLen, cy, cx + axisLen, cy, 1.0, rng), color: labelColor, baseWidth: 2.2, speedMult: 2.2 },
+            { kind: "stroke", points: generateHandLine(cx, cy + axisLen, cx, cy - axisLen, 1.0, rng), color: labelColor, baseWidth: 2.2, speedMult: 2.2 }
+          );
+        }
+
+        // Smooth hand-drawn circle
+        const circlePts: Array<[number, number]> = [];
+        const segs = 32;
+        for (let s = 0; s <= segs; s++) {
+          const ang = (s / segs) * Math.PI * 2;
+          circlePts.push([cx + Math.cos(ang) * r, cy - Math.sin(ang) * r]);
+        }
+        pieces.push({
+          kind: "stroke",
+          points: smoothPolyline(circlePts, 1.2, rng),
+          color,
+          baseWidth: 3.8,
+          speedMult: 1.5,
+        });
+
+        // Center dot
+        const centerPts: Array<[number, number]> = [];
+        for (let a = 0; a <= 8; a++) {
+          const ang = (a / 8) * Math.PI * 2;
+          centerPts.push([cx + Math.cos(ang) * 3.5, cy + Math.sin(ang) * 3.5]);
+        }
+        pieces.push({
+          kind: "stroke",
+          points: smoothPolyline(centerPts, 0.3, rng),
+          color: labelColor,
+          baseWidth: 4.0,
+          speedMult: 3.0,
+        });
+
+        // Optional diameter line
+        if (block.diameterLabel) {
+          pieces.push({
+            kind: "stroke",
+            points: generateHandLine(cx - r, cy, cx + r, cy, 1.2, rng),
+            color: resolveColor("yellow"),
+            baseWidth: 3.0,
+            speedMult: 1.8,
+          });
+          const dw = measureGlyphText(block.diameterLabel, 24);
+          pieces.push(
+            ...generateGlyphStrokes(block.diameterLabel, cx - dw / 2, cy - 30, 24, resolveColor("yellow"), rng, 2.8)
+          );
+        }
+
+        // Optional radius + angle arc
+        if (block.radiusLabel || block.angleDeg !== undefined) {
+          const deg = block.angleDeg ?? 35;
+          const rad = (deg * Math.PI) / 180;
+          const rx = cx + Math.cos(rad) * r;
+          const ry = cy - Math.sin(rad) * r;
+          pieces.push({
+            kind: "stroke",
+            points: generateHandLine(cx, cy, rx, ry, 1.0, rng),
+            color: resolveColor("yellow"),
+            baseWidth: 3.2,
+            speedMult: 1.8,
+          });
+
+          if (block.radiusLabel) {
+            const midX = (cx + rx) / 2 - 12;
+            const midY = (cy + ry) / 2 - 26;
+            pieces.push(
+              ...generateGlyphStrokes(block.radiusLabel, midX, midY, 24, resolveColor("yellow"), rng, 2.8)
+            );
+          }
+
+          if (block.angleLabel && block.angleDeg !== undefined) {
+            const arcR = 30;
+            const arcPts: Array<[number, number]> = [];
+            for (let s = 0; s <= 10; s++) {
+              const a = (s / 10) * rad;
+              arcPts.push([cx + Math.cos(a) * arcR, cy - Math.sin(a) * arcR]);
+            }
+            pieces.push({
+              kind: "stroke",
+              points: smoothPolyline(arcPts, 0.5, rng),
+              color: resolveColor("red"),
+              baseWidth: 2.8,
+              speedMult: 2.2,
+            });
+            const midAng = rad / 2;
+            pieces.push(
+              ...generateGlyphStrokes(
+                block.angleLabel,
+                cx + Math.cos(midAng) * (arcR + 10),
+                cy - Math.sin(midAng) * (arcR + 10) - 12,
+                22,
+                resolveColor("red"),
+                rng,
+                2.6
+              )
+            );
+          }
+        }
+
+        // Circumference points
+        for (const pt of block.points ?? []) {
+          const rad = (pt.angleDeg * Math.PI) / 180;
+          const px = cx + Math.cos(rad) * r;
+          const py = cy - Math.sin(rad) * r;
+          const ptColor = resolveColor(pt.color ?? "red");
+          const dotPts: Array<[number, number]> = [];
+          for (let a = 0; a <= 10; a++) {
+            const ang = (a / 10) * Math.PI * 2;
+            dotPts.push([px + Math.cos(ang) * 5, py + Math.sin(ang) * 5]);
+          }
+          pieces.push({
+            kind: "stroke",
+            points: smoothPolyline(dotPts, 0.3, rng),
+            color: ptColor,
+            baseWidth: 4.0,
+            speedMult: 2.8,
+          });
+          if (pt.label) {
+            const lw = measureGlyphText(pt.label, 20);
+            const offsetX = Math.cos(rad) >= 0 ? 12 : -lw - 12;
+            const offsetY = Math.sin(rad) >= 0 ? -24 : 8;
+            pieces.push(
+              ...generateGlyphStrokes(pt.label, px + offsetX, py + offsetY, 20, ptColor, rng, 2.5)
+            );
+          }
+        }
+
+        this.advanceY(col, pos.y + boxH - y + 26);
+        return pieces;
+      }
+
+      case "matrix": {
+        const size = 38;
+        const mainColor = resolveColor(block.color ?? "white");
+        const numRows = block.rows.length;
+        const numCols = Math.max(...block.rows.map((r) => r.length));
+        const colWidths: number[] = [];
+        for (let ci = 0; ci < numCols; ci++) {
+          let maxW = 28;
+          for (const row of block.rows) {
+            maxW = Math.max(maxW, measureGlyphText(row[ci] ?? "", size));
+          }
+          colWidths.push(maxW + 24);
+        }
+
+        const prefixW = block.prefix ? measureGlyphText(block.prefix, size) : 0;
+        const suffixW = block.suffix ? measureGlyphText(block.suffix, size) : 0;
+        const gap = 18;
+        const bracketPad = 20;
+        const innerW = colWidths.reduce((a, b) => a + b, 0);
+        const rowH = Math.round(size * 1.42);
+        const matH = numRows * rowH + 16;
+        const totalW =
+          (prefixW > 0 ? prefixW + gap : 0) +
+          bracketPad * 2 +
+          innerW +
+          (suffixW > 0 ? gap + suffixW : 0);
+
+        const pos = this.resolveNonOverlappingPos(col, baseX, y, totalW, matH);
+        const pieces: LaidOutPiece[] = [];
+        const midY = pos.y + matH / 2 - size * 0.5;
+        const leftBracketX = pos.x + (prefixW > 0 ? prefixW + gap : 0);
+        const rightBracketX = leftBracketX + bracketPad * 2 + innerW;
+        const isDet = block.brackets === "det";
+        const lip = isDet ? 0 : 16;
+
+        if (block.prefix) {
+          pieces.push(
+            ...generateGlyphStrokes(block.prefix, pos.x, midY, size, mainColor, rng, 3.6)
+          );
+        }
+
+        // Left bracket ([ or |)
+        pieces.push({
+          kind: "stroke",
+          points: generateHandLine(leftBracketX, pos.y, leftBracketX, pos.y + matH, 1.2, rng),
+          color: mainColor,
+          baseWidth: 4.0,
+          speedMult: 1.7,
+        });
+        if (!isDet) {
+          pieces.push(
+            { kind: "stroke", points: generateHandLine(leftBracketX, pos.y, leftBracketX + lip, pos.y, 0.6, rng), color: mainColor, baseWidth: 3.8, speedMult: 2.2 },
+            { kind: "stroke", points: generateHandLine(leftBracketX, pos.y + matH, leftBracketX + lip, pos.y + matH, 0.6, rng), color: mainColor, baseWidth: 3.8, speedMult: 2.2 }
+          );
+        }
+
+        // Matrix entries row by row
+        block.rows.forEach((row, ri) => {
+          let cx = leftBracketX + bracketPad;
+          const ry = pos.y + 10 + ri * rowH;
+          for (let ci = 0; ci < numCols; ci++) {
+            const val = row[ci] ?? "";
+            if (val) {
+              const vw = measureGlyphText(val, size);
+              pieces.push(
+                ...generateGlyphStrokes(val, cx + (colWidths[ci] - vw) / 2, ry, size, mainColor, rng, 3.5)
+              );
+            }
+            cx += colWidths[ci];
+          }
+        });
+
+        // Right bracket (] or |)
+        pieces.push({
+          kind: "stroke",
+          points: generateHandLine(rightBracketX, pos.y, rightBracketX, pos.y + matH, 1.2, rng),
+          color: mainColor,
+          baseWidth: 4.0,
+          speedMult: 1.7,
+        });
+        if (!isDet) {
+          pieces.push(
+            { kind: "stroke", points: generateHandLine(rightBracketX - lip, pos.y, rightBracketX, pos.y, 0.6, rng), color: mainColor, baseWidth: 3.8, speedMult: 2.2 },
+            { kind: "stroke", points: generateHandLine(rightBracketX - lip, pos.y + matH, rightBracketX, pos.y + matH, 0.6, rng), color: mainColor, baseWidth: 3.8, speedMult: 2.2 }
+          );
+        }
+
+        if (block.suffix) {
+          pieces.push(
+            ...generateGlyphStrokes(block.suffix, rightBracketX + gap, midY, size, mainColor, rng, 3.6)
+          );
+        }
+
+        this.advanceY(col, pos.y + matH - y + 30);
         return pieces;
       }
     }
