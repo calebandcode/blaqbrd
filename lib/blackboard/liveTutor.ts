@@ -678,7 +678,7 @@ ${stepLines}
 INSTRUCTIONS:
 - Do NOT call plan_lesson (the roadmap is already loaded).
 - Teach smoothly from Step 1 to Step ${blueprint.steps.length} in one calm, continuous flow.
-- Right as you begin explaining each step k, call show_planned_step({ stepNumber: k }).
+- Call ONLY ONE show_planned_step({ stepNumber: k }) at a time: call it right as you start explaining Step k, then finish speaking your full 1-2 sentence explanation of Step k aloud (saying the key math out loud) BEFORE calling show_planned_step for Step k+1. NEVER batch multiple show_planned_step calls in the same breath!
 - Do NOT regenerate these steps with draw_on_blackboard.
 - Stay 100% faithful to the verified numbers and final answer, explaining WHY each step works in your own warm teacher voice.
 - After Step ${blueprint.steps.length}, briefly invite questions or a practice problem.`;

@@ -54,17 +54,21 @@ export function normalizeMathText(input: string): string {
     .replace(/\^\{\\circ\}|\^\\circ|\\circ\b/g, "°")
     .replace(/\\left\b|\\right\b/g, "");
 
-  // Convert \sqrt{...} -> √(...) (or √x for simple single tokens)
-  s = s.replace(/\\sqrt\{([^{}]+)\}/g, (_m, inner: string) => {
-    const t = inner.trim();
-    return /^[a-zA-Z0-9]+$/.test(t) ? `√${t}` : `√(${t})`;
-  });
-
-  // Convert plain sqrt(...) -> √(...) (or √49 for simple numbers/vars)
-  s = s.replace(/\bsqrt\(([^()]+)\)/gi, (_m, inner: string) => {
-    const t = inner.trim();
-    return /^[a-zA-Z0-9]+$/.test(t) ? `√${t}` : `√(${t})`;
-  });
+  // Iteratively convert nested \sqrt{...} and sqrt(...) innermost-out -> √(...)
+  for (let pass = 0; pass < 5; pass++) {
+    const prev = s;
+    s = s.replace(/\\sqrt\{([^{}]+)\}/g, (_m, inner: string) => {
+      const t = inner.trim();
+      return /^[a-zA-Z0-9]+$/.test(t) ? `√${t}` : `√(${t})`;
+    });
+    s = s.replace(/\bsqrt\s*\(([^()]+)\)/gi, (_m, inner: string) => {
+      const t = inner.trim();
+      return /^[a-zA-Z0-9]+$/.test(t) ? `√${t}` : `√(${t})`;
+    });
+    if (s === prev) break;
+  }
+  // Catch any stray bare "sqrt " (e.g. "sqrt 1 + 2i√19") so literal "sqrt" never appears
+  s = s.replace(/\\?sqrt\b\s*/gi, "√");
 
   // Convert any remaining nested \frac{a}{b} or frac(a, b) into (a)/(b)
   s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1)/($2)");
