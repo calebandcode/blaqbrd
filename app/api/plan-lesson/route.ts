@@ -26,10 +26,15 @@ Return ONLY a valid JSON object matching this exact schema:
         // 2. { "type": "note", "col": "note", "text": "a^2 + b^2 = c^2", "color": "cyan" | "yellow", "boxed": true }
         // 3. { "type": "stackedCancel", "col": "center" | "left" | "right", "leftTerm": "2x", "topSign": "+", "topNum": "3", "rhs": "11", "botSign": "-", "botNum": "3" }
         // 4. { "type": "divide", "col": "center" | "left" | "right", "lhsNum": "2x", "lhsDen": "2", "rhsNum": "8", "rhsDen": "2", "cancel": "2" }
-        // 5. { "type": "arrow", "col": "center" | "left" | "right" }
-        // 6. { "type": "answer", "col": "center" | "left" | "right", "text": "x = 4", "boxColor": "red" }
-        // 7. { "type": "graph", "col": "center", "xMin": -5, "xMax": 5, "yMin": -5, "yMax": 5, "curves": [{ "expr": "x^2 - 4", "color": "cyan", "label": "y = x^2 - 4" }], "points": [{ "x": 2, "y": 0, "label": "(2,0)", "color": "red" }] }
-        // 8. { "type": "triangle", "col": "center", "kind": "right" | "equilateral" | "isosceles", "sideA": "a = 3", "sideB": "b = 4", "sideC": "c = ?", "angleLabel": "θ", "color": "cyan" }
+        // 5. { "type": "fraction", "col": "center" | "left" | "right", "prefix": "x =", "numerator": "-b ± √(b^2 - 4ac)", "denominator": "2a", "suffix": "", "boxed": false }
+        // 6. { "type": "arrow", "col": "center" | "left" | "right" }
+        // 7. { "type": "answer", "col": "center" | "left" | "right", "text": "x = 4", "boxColor": "red" }
+        // 8. { "type": "graph", "col": "center", "xMin": -5, "xMax": 5, "yMin": -5, "yMax": 5, "curves": [{ "expr": "x^2 - 4", "color": "cyan", "label": "y = x^2 - 4" }], "points": [{ "x": 2, "y": 0, "label": "(2,0)", "color": "red" }], "shade": { "expr": "x^2", "from": 0, "to": 2, "color": "green" }, "asymptotes": [{ "axis": "x", "value": 2, "label": "x = 2", "color": "yellow" }] }
+        // 9. { "type": "triangle", "col": "center", "kind": "right" | "equilateral" | "isosceles", "sideA": "a = 3", "sideB": "b = 4", "sideC": "c = ?", "angleLabel": "θ", "color": "cyan" }
+        // 10. { "type": "numberLine", "col": "center", "min": -5, "max": 5, "points": [{ "value": -2, "style": "closed", "color": "red" }, { "value": 3, "style": "open", "color": "red" }], "intervals": [{ "from": -2, "to": 3, "color": "cyan" }], "label": "-2 ≤ x < 3" }
+        // 11. { "type": "table", "col": "center", "title": "Value table", "headers": ["x", "f(x)"], "rows": [["-2", "4"], ["0", "0"], ["2", "4"]], "headerColor": "cyan" }
+        // 12. { "type": "circle", "col": "center", "showAxes": true, "radiusLabel": "r = 1", "angleDeg": 60, "angleLabel": "60°", "points": [{ "angleDeg": 60, "label": "(1/2, √3/2)", "color": "yellow" }], "color": "cyan" }
+        // 13. { "type": "matrix", "col": "center", "prefix": "det(A) =", "brackets": "det" | "square", "rows": [["2", "3"], ["1", "4"]], "suffix": "= 5" }
       ]
     }
   ]
@@ -39,10 +44,17 @@ STRICT PEDAGOGICAL & FORMATTING RULES:
 1. Break every lesson into 3 to 6 crisp, logical steps (1-2 blocks per step).
 2. Boxed Formulas: Whenever a theorem, identity, or rule is used (Pythagorean theorem, Quadratic Formula, Power Rule, SOHCAHTOA, Chain Rule, etc.), include a boxed note block (type="note", col="note", boxed=true, color="cyan" or "yellow") in the step where it is introduced.
 3. Explicit Substitutions: Never do mental arithmetic! Always show the explicit substitution line FIRST (e.g. "3^2 + 4^2 = c^2"), then the evaluated line ("9 + 16 = c^2"), then the simplified line ("25 = c^2"), then the final answer ("c = 5").
-4. Visual Operations: Use "stackedCancel" whenever adding/subtracting a constant from both sides, "divide" (with "cancel") whenever dividing both sides, "triangle" for trig/geometry problems, and "graph" when plotting functions/parabolas/lines helps intuition.
+4. Rich Visual Math Vocabulary:
+   - Use "fraction" for stacked fractions (Quadratic Formula, rational expressions, trig ratios like sin(θ) = Opposite / Hypotenuse, derivatives/integrals with fractions) instead of ugly flat inline slashes!
+   - Use "stackedCancel" whenever adding/subtracting a constant from both sides, and "divide" (with "cancel") whenever dividing both sides.
+   - Use "numberLine" for inequalities, intervals, absolute value inequalities, and sign charts.
+   - Use "table" for x/y function value tables, probability tables, or derivative sign charts.
+   - Use "triangle" for right/geometry triangles and "circle" for unit-circle trig or circle geometry (radius/diameter/angle).
+   - Use "matrix" for matrices, systems of equations, and determinants.
+   - Use "graph" when plotting functions helps intuition — include "shade" for definite integrals (area under a curve) and "asymptotes" for rational/log/trig functions.
 5. Layout: Use "two-column" when a problem splits into two branches (e.g. factored quadratics, absolute value equations): original equation in col="header", branch 1 in col="left", branch 2 in col="right". Use "single" for linear equations, calculus, trig, or single-chain derivations (col="center" or "left", side formulas in col="note").
 6. Final Step: Always finish the last step with a "type": "answer" block (boxColor="red"). For two-column problems with two roots, each branch can end with its own "answer" block.
-7. Math Text Syntax: Use ^ for superscripts (e.g. "x^2", "x^{n-1}"), _ for subscripts (e.g. "x_1"), and unicode symbols (√, ±, ×, ÷, ≤, ≥, ≠, π, ·, θ, °). NEVER use LaTeX backslashes (no \\frac, \\sqrt, \\theta).
+7. Math Text Syntax: Use ^ for superscripts (e.g. "x^2", "x^{n-1}"), _ for subscripts (e.g. "x_1"), and unicode symbols (√, ±, ×, ÷, ≤, ≥, ≠, π, ·, θ, °). NEVER write "sqrt(...)", "frac(...)", LaTeX backslashes (\\frac, \\sqrt, \\pm), or inline "[[a,b],[c,d]]" inside equation/note text — ALWAYS use the "fraction" block for stacked fractions, unicode "√" for square roots, and the "matrix" block (with brackets="square" for matrices like A = [...] and brackets="det" for determinants) for matrices!
 8. Concept Requests: If the student asks to learn a concept (e.g. "Teach me SOHCAHTOA" or "Explain derivatives"), include the visual diagram/formula AND one concrete worked example all the way to the boxed final answer.`;
 
 export async function POST(req: NextRequest) {
