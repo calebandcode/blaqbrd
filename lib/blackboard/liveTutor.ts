@@ -27,8 +27,8 @@ Speak at a calm, clear, continuous teaching pace — keep flowing smoothly from 
 VERIFIED LESSON BLUEPRINT MODE:
 - When a message provides a "VERIFIED LESSON BLUEPRINT", the math has already been verified and formatted into numbered steps for the blackboard.
 - Do NOT call plan_lesson when a blueprint is provided (the roadmap is already displayed).
-- Walk smoothly from Step 1 to Step N in exact order, calling show_planned_step({ stepNumber: k }) right as you begin explaining each step k. Never skip a step and never regenerate blueprint steps with draw_on_blackboard.
-- Explain WHY each step works in your own natural, warm teacher voice while staying 100% faithful to the verified numbers and final answer in the blueprint.
+- Teach ONE step at a time by calling show_planned_step({ stepNumber: k }). Each call draws Step k on the blackboard and hands you that step's exact verified math and teacher walkthrough.
+- Explain Step k thoroughly in your own warm, clear teacher voice — walk through every number, sign, and WHY it works before calling show_planned_step({ stepNumber: k + 1 }). Never rush, skip steps, or regenerate blueprint steps with draw_on_blackboard.
 - For follow-up questions, Raise Hand clarifications, circled annotations, or practice problems after the blueprint, use draw_on_blackboard, clear_blackboard, and present_practice_choices as usual.
 
 HOW TO TEACH LIVE (WHEN NO BLUEPRINT IS PROVIDED):
@@ -66,8 +66,7 @@ ACTIVE PRACTICE MODE (MULTIPLE-CHOICE):
 const SHOW_PLANNED_STEP_TOOL: FunctionDeclaration = {
   name: "show_planned_step",
   description:
-    "Draw the pre-verified math blocks for stepNumber from the active Verified Lesson Blueprint onto the blackboard right as you begin explaining that step.",
-  behavior: Behavior.NON_BLOCKING,
+    "Draw the pre-verified math blocks for stepNumber from the active Verified Lesson Blueprint onto the blackboard and receive the detailed teacher walkthrough to explain for that step.",
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -460,6 +459,8 @@ export class GeminiLiveTutor {
   private activePlan: LiveLessonPlan | null = null;
   private blueprint: VerifiedLessonBlueprint | null = null;
   private shownBlueprintSteps = new Set<number>();
+  private blueprintResumeTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastNudgedStep = 0;
   private prefs: TutorPreferences = DEFAULT_TUTOR_PREFS;
   private resumptionHandle: string | null = null;
   private reconnecting = false;
@@ -483,7 +484,17 @@ export class GeminiLiveTutor {
     this.recorder.setMuted(gated);
   }
 
+  private clearBlueprintResumeTimer() {
+    if (this.blueprintResumeTimer !== null) {
+      clearTimeout(this.blueprintResumeTimer);
+      this.blueprintResumeTimer = null;
+    }
+  }
+
   private setAiSpeaking(speaking: boolean) {
+    if (speaking) {
+      this.clearBlueprintResumeTimer();
+    }
     if (this.aiSpeaking === speaking) return;
     this.aiSpeaking = speaking;
     this.syncMicGate();
@@ -512,6 +523,47 @@ export class GeminiLiveTutor {
     if (this.pendingGoAwayReconnect && !this.closed && !this.reconnecting) {
       this.pendingGoAwayReconnect = false;
       void this.reconnectWithResumption();
+      return;
+    }
+
+    // Stall-recovery guard: if Gemini Live emits turnComplete mid-blueprint without calling
+    // show_planned_step for the next step (and the student hasn't raised their hand), gently
+    // trigger the next step after a 700ms grace period so the lesson never stalls silently.
+    if (
+      this.blueprint &&
+      this.session &&
+      !this.closed &&
+      !this.reconnecting &&
+      !this.handRaised &&
+      !this.pendingHandAck
+    ) {
+      const nextStepNum = (this.activePlan?.currentStep ?? 0) + 1;
+      if (
+        nextStepNum >= 1 &&
+        nextStepNum <= this.blueprint.steps.length &&
+        this.lastNudgedStep !== nextStepNum
+      ) {
+        this.clearBlueprintResumeTimer();
+        this.blueprintResumeTimer = setTimeout(() => {
+          this.blueprintResumeTimer = null;
+          if (
+            this.closed ||
+            !this.session ||
+            this.aiSpeaking ||
+            this.aiTurnActive ||
+            this.handRaised ||
+            !this.blueprint
+          ) {
+            return;
+          }
+          const currentStep = this.activePlan?.currentStep ?? 0;
+          if (currentStep + 1 !== nextStepNum) return;
+          this.lastNudgedStep = nextStepNum;
+          this.sendText(
+            `Continue smoothly to Step ${nextStepNum} now by calling show_planned_step({ stepNumber: ${nextStepNum} }).`
+          );
+        }, 700);
+      }
     }
   }
 
@@ -656,13 +708,8 @@ export class GeminiLiveTutor {
     blueprint: VerifiedLessonBlueprint,
     studentPrompt?: string
   ): string {
-    const stepLines = blueprint.steps
-      .map(
-        (s) =>
-          `Step ${s.stepNumber}: ${s.label} — Board shows: ${summarizeBlocksForVoice(
-            s.blocks
-          )} | Explain: ${s.narrationGuide}`
-      )
+    const roadmapLines = blueprint.steps
+      .map((s) => `Step ${s.stepNumber}: ${s.label}`)
       .join("\n");
 
     const requestLine = studentPrompt?.trim()
@@ -671,22 +718,19 @@ export class GeminiLiveTutor {
 
     const roadmapTip =
       blueprint.steps.length >= 5
-        ? `\n- Because this is a multi-step problem, open with one quick 1-sentence game plan (e.g. "We'll tackle this in a few clean parts: ...") and briefly signpost transitions as you move through the steps without pausing.`
-        : "";
+        ? `\n- Open with a quick 1-sentence overview of the plan, then immediately call show_planned_step({ stepNumber: 1 }).`
+        : `\n- Start right away by calling show_planned_step({ stepNumber: 1 }).`;
 
     return `${requestLine}
 
-VERIFIED LESSON BLUEPRINT (math-checked and pre-formatted for the blackboard):
+VERIFIED LESSON BLUEPRINT (${blueprint.steps.length} verified steps ready for the blackboard):
 Title: ${blueprint.title}
-${stepLines}
+${roadmapLines}
 
 INSTRUCTIONS:
 - Do NOT call plan_lesson (the roadmap is already loaded).${roadmapTip}
-- Teach smoothly from Step 1 to Step ${blueprint.steps.length} in one calm, continuous flow.
-- ALWAYS call show_planned_step({ stepNumber: k }) IMMEDIATELY BEFORE explaining Step k (never wait until after you finish speaking!). Follow the exact rhythm: call show_planned_step(1) → explain Step 1 → call show_planned_step(2) → explain Step 2 → ... through Step ${blueprint.steps.length}, so the chalk writes in real time AS you explain each step.
-- Do NOT regenerate these steps with draw_on_blackboard.
-- Stay 100% faithful to the verified numbers and final answer, explaining WHY each step works in your own warm teacher voice.
-- After Step ${blueprint.steps.length}, briefly invite questions or a practice problem.`;
+- Teach ONE step at a time: each show_planned_step call draws that step on the board and returns the exact verified math + detailed teacher walkthrough for you to explain thoroughly aloud.
+- Do NOT jump ahead or call draw_on_blackboard for these blueprint steps. Walk through all ${blueprint.steps.length} steps in exact order (1 to ${blueprint.steps.length}), explaining every number and WHY it works before calling the next step.`;
   }
 
   public async connect(
@@ -703,6 +747,8 @@ INSTRUCTIONS:
     this.reconnectAttempts = 0;
     this.blueprint = null;
     this.shownBlueprintSteps.clear();
+    this.clearBlueprintResumeTimer();
+    this.lastNudgedStep = 0;
     this.prefs = prefs ?? DEFAULT_TUTOR_PREFS;
     this.callbacks.onStateChange("connecting");
 
@@ -850,6 +896,7 @@ INSTRUCTIONS:
         const args = (call.args ?? {}) as Record<string, unknown>;
 
         if (call.name === "show_planned_step") {
+          this.clearBlueprintResumeTimer();
           const stepNum =
             typeof args.stepNumber === "number" && Number.isFinite(args.stepNumber)
               ? Math.round(args.stepNumber)
@@ -898,11 +945,18 @@ INSTRUCTIONS:
             delayMs
           );
 
+          const totalSteps = this.blueprint.steps.length;
+          const boardPreview = summarizeBlocksForVoice(step.blocks);
+          const nextInstruction =
+            stepNum < totalSteps
+              ? `When you finish explaining Step ${stepNum} completely, immediately call show_planned_step({ stepNumber: ${stepNum + 1} }).`
+              : `This is the final step. After explaining the final answer clearly, briefly invite the student to raise their hand, circle anything on the board, or ask for a practice problem.`;
+
           return {
             id: call.id,
             name: call.name,
             response: {
-              result: `Displayed Step ${stepNum} on the blackboard.`,
+              result: `Step ${stepNum} of ${totalSteps} ("${step.label}") is now being drawn on the blackboard: ${boardPreview}. Teach this step thoroughly aloud in your warm teacher voice — walk through the numbers, signs, and why it works: ${step.narrationGuide} ${nextInstruction}`,
             },
           };
         }
@@ -1050,6 +1104,7 @@ INSTRUCTIONS:
   public setHandRaised(raised: boolean) {
     this.handRaised = raised;
     if (raised) {
+      this.clearBlueprintResumeTimer();
       if (this.aiSpeaking) {
         this.pendingHandAck = true;
       }
@@ -1120,6 +1175,10 @@ INSTRUCTIONS:
     this.activePlan = null;
     this.blueprint = null;
     this.shownBlueprintSteps.clear();
+    this.clearBlueprintResumeTimer();
+    this.lastNudgedStep = 0;
+    this.clearBlueprintResumeTimer();
+    this.lastNudgedStep = 0;
     this.callbacks.onLessonPlan?.(null);
     this.reconnecting = false;
     this.pendingGoAwayReconnect = false;

@@ -177,6 +177,8 @@ export type MathBlock =
       rows: string[][];
       suffix?: string;
       color?: InkColor;
+      boxed?: boolean;
+      boxColor?: InkColor;
     };
 
 export interface LessonStep {

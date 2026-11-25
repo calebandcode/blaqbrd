@@ -1474,45 +1474,51 @@ export class SemanticLayoutCursor {
         const innerW = colWidths.reduce((a, b) => a + b, 0);
         const rowH = Math.round(size * 1.42);
         const matH = numRows * rowH + 16;
-        const totalW =
+        const padX = block.boxed ? 20 : 0;
+        const padY = block.boxed ? 14 : 0;
+        const contentW =
           (prefixW > 0 ? prefixW + gap : 0) +
           bracketPad * 2 +
           innerW +
           (suffixW > 0 ? gap + suffixW : 0);
+        const totalW = contentW + padX * 2;
+        const totalH = matH + padY * 2;
 
-        const pos = this.resolveNonOverlappingPos(col, baseX, y, totalW, matH);
+        const pos = this.resolveNonOverlappingPos(col, baseX, y, totalW, totalH);
         const pieces: LaidOutPiece[] = [];
-        const midY = pos.y + matH / 2 - size * 0.5;
-        const leftBracketX = pos.x + (prefixW > 0 ? prefixW + gap : 0);
+        const contentX = pos.x + padX;
+        const contentY = pos.y + padY;
+        const midY = contentY + matH / 2 - size * 0.5;
+        const leftBracketX = contentX + (prefixW > 0 ? prefixW + gap : 0);
         const rightBracketX = leftBracketX + bracketPad * 2 + innerW;
         const isDet = block.brackets === "det";
         const lip = isDet ? 0 : 16;
 
         if (block.prefix) {
           pieces.push(
-            ...generateGlyphStrokes(block.prefix, pos.x, midY, size, mainColor, rng, 3.6)
+            ...generateGlyphStrokes(block.prefix, contentX, midY, size, mainColor, rng, 3.6)
           );
         }
 
         // Left bracket ([ or |)
         pieces.push({
           kind: "stroke",
-          points: generateHandLine(leftBracketX, pos.y, leftBracketX, pos.y + matH, 1.2, rng),
+          points: generateHandLine(leftBracketX, contentY, leftBracketX, contentY + matH, 1.2, rng),
           color: mainColor,
           baseWidth: 4.0,
           speedMult: 1.7,
         });
         if (!isDet) {
           pieces.push(
-            { kind: "stroke", points: generateHandLine(leftBracketX, pos.y, leftBracketX + lip, pos.y, 0.6, rng), color: mainColor, baseWidth: 3.8, speedMult: 2.2 },
-            { kind: "stroke", points: generateHandLine(leftBracketX, pos.y + matH, leftBracketX + lip, pos.y + matH, 0.6, rng), color: mainColor, baseWidth: 3.8, speedMult: 2.2 }
+            { kind: "stroke", points: generateHandLine(leftBracketX, contentY, leftBracketX + lip, contentY, 0.6, rng), color: mainColor, baseWidth: 3.8, speedMult: 2.2 },
+            { kind: "stroke", points: generateHandLine(leftBracketX, contentY + matH, leftBracketX + lip, contentY + matH, 0.6, rng), color: mainColor, baseWidth: 3.8, speedMult: 2.2 }
           );
         }
 
         // Matrix entries row by row
         block.rows.forEach((row, ri) => {
           let cx = leftBracketX + bracketPad;
-          const ry = pos.y + 10 + ri * rowH;
+          const ry = contentY + 10 + ri * rowH;
           for (let ci = 0; ci < numCols; ci++) {
             const val = row[ci] ?? "";
             if (val) {
@@ -1528,15 +1534,15 @@ export class SemanticLayoutCursor {
         // Right bracket (] or |)
         pieces.push({
           kind: "stroke",
-          points: generateHandLine(rightBracketX, pos.y, rightBracketX, pos.y + matH, 1.2, rng),
+          points: generateHandLine(rightBracketX, contentY, rightBracketX, contentY + matH, 1.2, rng),
           color: mainColor,
           baseWidth: 4.0,
           speedMult: 1.7,
         });
         if (!isDet) {
           pieces.push(
-            { kind: "stroke", points: generateHandLine(rightBracketX - lip, pos.y, rightBracketX, pos.y, 0.6, rng), color: mainColor, baseWidth: 3.8, speedMult: 2.2 },
-            { kind: "stroke", points: generateHandLine(rightBracketX - lip, pos.y + matH, rightBracketX, pos.y + matH, 0.6, rng), color: mainColor, baseWidth: 3.8, speedMult: 2.2 }
+            { kind: "stroke", points: generateHandLine(rightBracketX - lip, contentY, rightBracketX, contentY, 0.6, rng), color: mainColor, baseWidth: 3.8, speedMult: 2.2 },
+            { kind: "stroke", points: generateHandLine(rightBracketX - lip, contentY + matH, rightBracketX, contentY + matH, 0.6, rng), color: mainColor, baseWidth: 3.8, speedMult: 2.2 }
           );
         }
 
@@ -1546,7 +1552,20 @@ export class SemanticLayoutCursor {
           );
         }
 
-        this.advanceY(col, pos.y + matH - y + 30);
+        if (block.boxed) {
+          pieces.push(
+            ...makeBoxStrokes(
+              pos.x,
+              pos.y,
+              totalW,
+              totalH,
+              resolveColor(block.boxColor ?? "red"),
+              rng
+            )
+          );
+        }
+
+        this.advanceY(col, pos.y + totalH - y + 30);
         return pieces;
       }
     }

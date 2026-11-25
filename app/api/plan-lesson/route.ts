@@ -21,7 +21,7 @@ Return ONLY a valid JSON object matching this exact schema:
     {
       "stepNumber": 1,
       "label": "Short step label (3-6 words, e.g. 'Write Pythagorean theorem')",
-      "narrationGuide": "1 concise sentence telling the voice teacher what to explain and WHY during this step.",
+      "narrationGuide": "Thorough, natural teacher explanation for this step: brief (1-2 sentences) for simple setup steps, or as detailed as needed for rich calculations (walking through every entry, number, sign, and WHY each operation works).",
       "blocks": [
         // 1 to 2 semantic MathBlocks per step (never dump the whole solution into one step!):
         // 1. { "type": "equation", "col": "header" | "center" | "left" | "right", "text": "3^2 + 4^2 = c^2", "color": "white" }
@@ -36,7 +36,7 @@ Return ONLY a valid JSON object matching this exact schema:
         // 10. { "type": "numberLine", "col": "center", "min": -5, "max": 5, "points": [{ "value": -2, "style": "closed", "color": "red" }, { "value": 3, "style": "open", "color": "red" }], "intervals": [{ "from": -2, "to": 3, "color": "cyan" }], "label": "-2 ≤ x < 3" }
         // 11. { "type": "table", "col": "center", "title": "Value table", "headers": ["x", "f(x)"], "rows": [["-2", "4"], ["0", "0"], ["2", "4"]], "headerColor": "cyan" }
         // 12. { "type": "circle", "col": "center", "showAxes": true, "radiusLabel": "r = 1", "angleDeg": 60, "angleLabel": "60°", "points": [{ "angleDeg": 60, "label": "(1/2, √3/2)", "color": "yellow" }], "color": "cyan" }
-        // 13. { "type": "matrix", "col": "center", "prefix": "det(A) =", "brackets": "det" | "square", "rows": [["2", "3"], ["1", "4"]], "suffix": "= 5" }
+        // 13. { "type": "matrix", "col": "center", "prefix": "det(A) =", "brackets": "det" | "square", "rows": [["2", "3"], ["1", "4"]], "suffix": "= 5", "boxed": false, "boxColor": "red" }
       ]
     }
   ]
@@ -44,10 +44,13 @@ Return ONLY a valid JSON object matching this exact schema:
 
 STRICT PEDAGOGICAL & FORMATTING RULES:
 1. ALWAYS Write the Problem First (Step 1): Step 1 MUST ALWAYS write the original problem, equation, integral, or matrix cleanly at the top of the board (col="header", using type="equation", "fraction", or "matrix") BEFORE introducing formulas or doing any solving! Never jump straight into solving without putting the exact problem on the board first. (For conceptual requests like "Teach me SOHCAHTOA", Step 1 writes the topic heading/worked-example setup cleanly at the top.)
-2. STRICT 2-Block Step Cap (NO Walls of Text!): Break every lesson into 4 to 7 crisp, logical steps with **1 to 2 blocks MAX per step** (NEVER put 3+ blocks in a single step!). For long calculus/matrix derivations, keep ONLY clean milestone lines on the board — NEVER output trial-and-error scratchpad notes like "not this one", "actually", "...", or repeated failed attempts! Do ALL rough verification privately in your thinking before writing clean final JSON.
+2. STRICT 2-Block Step Cap & CHALK = SHORT MATH (NO Prose Paragraphs!): Break every lesson into 4 to 7 crisp, logical steps with **1 to 2 blocks MAX per step** (NEVER put 3+ blocks in a single step!).
+   - Keep EVERY chalk block ("equation", "note", "answer") short and scannable (**under ~45 characters** of clean math/symbols like "PX = XQ → X midpoint of PQ", "XY ∥ QR → Y midpoint of PR", "Area(XYZQ) = 2", "Ratio = 2 : 1").
+   - NEVER write long English sentences or multi-clause paragraphs onto the blackboard — put all full theorem explanations and reasoning in narrationGuide (which the teacher speaks aloud!).
+   - NEVER output jokes, self-corrections, or scratchpad comments ("just kidding", "not this one", "actually", "...") on the board! Do ALL verification privately in your thinking before emitting clean final JSON.
 3. Split the Board — Main Flow (Left, White) vs. Scratchpad (Right, Cyan/Yellow):
-   - Left/Main column (col="center" in single layout): ONLY the clean sequential main derivation (white chalk).
-   - Right Scratchpad (col="note", cyan or yellow chalk): ALL formulas, identities, u-substitutions (e.g. "u = 2x, du = 2 dx"), 2×2 sub-determinants, GCF/factoring pair checks (e.g. "GCF = 4", "× → +6, + → -5"), and coefficient lists ("a = 2, b = -5, c = -3"). Use boxed=true for key formulas and boxed=false for quick scratch checks.
+   - Left/Main column (col="center" in single layout): ONLY the clean sequential main derivation in big white chalk (type="equation", "fraction", "matrix", etc.). NEVER build a whole lesson out of "note" blocks — even for geometry or word problems, put the main equations/deductions in white "equation" blocks and always finish with a red-boxed "answer"!
+   - Right Scratchpad (col="note", cyan or yellow chalk): ONLY short formulas, theorem tags (e.g. "Midpoint Theorem"), u-substitutions (e.g. "u = 2x, du = 2 dx"), 2×2 sub-determinants, GCF/factoring pair checks (e.g. "GCF = 4", "× → +6, + → -5"), and coefficient lists ("a = 2, b = -5, c = -3"). Use boxed=true for key formulas and boxed=false for quick scratch checks.
 4. Explicit Substitutions & ZERO Hand-Waving: Never do mental arithmetic and NEVER skip the middle calculation with phrases like "after simplifying, we get the final answer"! Always show the explicit substitution line FIRST (e.g. "3^2 + 4^2 = c^2"), then the evaluated/combined line ("9 + 16 = c^2"), then the simplified line ("25 = c^2"), then the final answer ("c = 5"). Every number in the final answer MUST visibly follow from the previous line on the board.
 5. Rich Visual Math Vocabulary:
    - Use "fraction" for stacked fractions (Quadratic Formula, rational expressions, trig ratios like sin(θ) = Opposite / Hypotenuse, derivatives/integrals with fractions) instead of ugly flat inline slashes!
@@ -55,11 +58,11 @@ STRICT PEDAGOGICAL & FORMATTING RULES:
    - Use "numberLine" for inequalities, intervals, absolute value inequalities, and sign charts.
    - Use "table" for x/y function value tables, probability tables, or derivative sign charts.
    - Use "triangle" for right/geometry triangles and "circle" for unit-circle trig or circle geometry (radius/diameter/angle).
-   - Use "matrix" for matrices, systems of equations, and determinants.
+   - Use "matrix" for matrices, systems of equations, and determinants. When a problem gives TWO matrices (e.g. A and B), put them as TWO separate "matrix" blocks in Step 1 (one with prefix "A =" and one with prefix "B =") rather than squeezing both into one text string.
    - Use "graph" when plotting functions helps intuition — include "shade" for definite integrals (area under a curve) and "asymptotes" for rational/log/trig functions.
 6. Layout: Use "two-column" when a problem splits into two branches (e.g. factored quadratics, absolute value equations): original equation in col="header", branch 1 in col="left", branch 2 in col="right". Use "single" for linear equations, calculus, trig, or single-chain derivations (col="center" or "left", side formulas/scratch checks in col="note").
-7. Final Step (NO Duplicate Final Line!): Always finish the last step with a "type": "answer" block (boxColor="red") — or if the final answer is a stacked "fraction", set "boxed": true and "boxColor": "red". NEVER write the exact same final simplified expression as a plain "equation" right before the boxed answer! For two-column problems with two roots, each branch ends with its own "answer" block.
-8. Crisp Pacing: Keep each step's narrationGuide to 1 short, clear sentence (~12–20 words) so the teacher speaks briskly while chalk writes every 4–7 seconds.
+7. Final Step (NO Duplicate Final Line!): Always finish final results with a red box — use "type": "answer" (boxColor="red"), OR if a final answer is a stacked "fraction" or a "matrix" (like final AB = [...] and final BA = [...]), set "boxed": true and "boxColor": "red"! NEVER write the exact same final simplified expression as an unboxed block right before a boxed answer. For two-part or two-column problems, box EACH final answer in red!
+8. Thorough, Adaptive Teacher Narration: Write each step's narrationGuide like Sal Khan or The Organic Chemistry Tutor speaking directly to a student. Keep simple setup steps crisp (1-2 sentences), and give dense steps (like multiplying matrix rows by columns, substituting into the quadratic formula, or integrating term-by-term) a complete number-by-number spoken walkthrough explaining every entry, sign, and WHY it works — never hand-wave or cut an explanation short!
 9. Math Text Syntax: Use ^ for superscripts (e.g. "x^2", "x^{n-1}"), _ for subscripts (e.g. "x_1"), and unicode symbols (√, ±, ×, ÷, ≤, ≥, ≠, π, ·, θ, °). NEVER write "sqrt(...)", "frac(...)", LaTeX backslashes (\\frac, \\sqrt, \\pm), or inline "[[a,b],[c,d]]" inside equation/note text — ALWAYS use the "fraction" block for stacked fractions, unicode "√" for square roots, and the "matrix" block (with brackets="square" for matrices like A = [...] and brackets="det" for determinants) for matrices!
 10. Concept Requests: If the student asks to learn a concept (e.g. "Teach me SOHCAHTOA" or "Explain derivatives"), include the visual diagram/formula AND one concrete worked example all the way to the boxed final answer.`;
 
@@ -125,12 +128,17 @@ export async function POST(req: NextRequest) {
       ? `\n\nTEACHING STYLE PREFERENCE:\n${getPersonaInstruction(body.persona)}`
       : "";
 
+    // Use gemini-2.5-pro for uploaded photos (geometry diagrams, handwritten notes, tick/parallel marks)
+    // and fast gemini-2.5-flash for typed text prompts.
+    const model = imageBase64 ? "gemini-2.5-pro" : "gemini-2.5-flash";
+    const timeoutMs = imageBase64 ? 25_000 : 16_000;
+
     const timeoutPromise = new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), 16_000);
+      setTimeout(() => resolve(null), timeoutMs);
     });
 
     const generatePromise = ai.models.generateContent({
-      model: "gemini-2.5-flash",
+      model,
       contents: [{ role: "user", parts }],
       config: {
         systemInstruction: `${BLUEPRINT_SYSTEM_PROMPT}${personaNote}`,
@@ -181,7 +189,7 @@ export async function POST(req: NextRequest) {
             : `Step ${stepNumber}`,
         narrationGuide:
           typeof rawStep.narrationGuide === "string" && rawStep.narrationGuide.trim()
-            ? rawStep.narrationGuide.trim().slice(0, 220)
+            ? rawStep.narrationGuide.trim().slice(0, 900)
             : `Explain Step ${stepNumber} clearly.`,
         blocks,
       });
