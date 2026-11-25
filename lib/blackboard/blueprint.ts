@@ -67,7 +67,12 @@ export function normalizeMathText(input: string): string {
     .replace(/\\theta\b/g, "θ")
     .replace(/\\alpha\b/g, "α")
     .replace(/\\beta\b/g, "β")
-    .replace(/\\Delta\b/g, "Δ")
+    .replace(/\\Delta\b|\\triangle\b/g, "Δ")
+    .replace(/\\parallel\b/g, "∥")
+    .replace(/([A-Z]{2})\s*\/\/\s*([A-Z]{2})/g, "$1 ∥ $2")
+    .replace(/\\angle\b/g, "∠")
+    .replace(/\\cong\b/g, "≅")
+    .replace(/\\perp\b/g, "⊥")
     .replace(/\\infty\b/g, "∞")
     .replace(/\^\{\\circ\}|\^\\circ|\\circ\b/g, "°")
     .replace(/\\q?quad\b/g, "  ")
@@ -220,6 +225,8 @@ function tryParseMatrixFromText(
   const prefix = normalizeMathText(m[1]);
   const matrixStr = m[2];
   const suffix = normalizeMathText(m[3]);
+  // Don't partially upgrade an equation that contains a second inline matrix in its suffix
+  if (/\[\s*\[/.test(suffix)) return null;
   const rowMatches = [...matrixStr.slice(1, -1).matchAll(/\[([^\]]+)\]/g)];
   const rows = rowMatches
     .slice(0, 4)
@@ -585,6 +592,8 @@ export function sanitizeMathBlock(raw: Record<string, unknown>): MathBlock | nul
             ? normalizeMathText(raw.suffix).slice(0, 24)
             : undefined,
         color: sanitizeColor(raw.color, "white"),
+        boxed: Boolean(raw.boxed),
+        boxColor: raw.boxColor ? sanitizeColor(raw.boxColor, "red") : undefined,
       };
     }
     default:
