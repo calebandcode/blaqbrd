@@ -95,7 +95,8 @@ export function normalizeMathText(input: string): string {
   // Catch any stray bare "sqrt " (e.g. "sqrt 1 + 2i√19") so literal "sqrt" never appears
   s = s.replace(/\\?sqrt\b\s*/gi, "√");
 
-  // Convert any remaining nested \frac{a}{b} or frac(a, b) into clean a/b (parens only if multi-term)
+  // Convert any remaining nested \frac{a}{b} (using balanced braces so {1/3} inside denominator works!)
+  // and frac(a, b) into clean a/b (parens only if multi-term)
   const formatInlineFrac = (a: string, b: string) => {
     const num = a.trim();
     const den = b.trim();
@@ -103,9 +104,15 @@ export function normalizeMathText(input: string): string {
     const dStr = /^[a-zA-Z0-9πθ]+$/.test(den) ? den : `(${den})`;
     return `${nStr}/${dStr}`;
   };
-  s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, (_m, a: string, b: string) =>
-    formatInlineFrac(a, b)
-  );
+  for (let pass = 0; pass < 6; pass++) {
+    const idx = s.indexOf("\\frac{");
+    if (idx < 0) break;
+    const numGroup = readBalanced(s, idx + 5, "{", "}");
+    if (!numGroup) break;
+    const denGroup = readBalanced(s, numGroup[1], "{", "}");
+    if (!denGroup) break;
+    s = s.slice(0, idx) + formatInlineFrac(numGroup[0], denGroup[0]) + s.slice(denGroup[1]);
+  }
   s = s.replace(/\bfrac\(\s*([^,()]+?)\s*,\s*([^()]+?)\s*\)/gi, (_m, a: string, b: string) =>
     formatInlineFrac(a, b)
   );
