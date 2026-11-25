@@ -138,7 +138,8 @@ function tryParseFractionFromText(
   rawText: string,
   col: LayoutColumn | undefined,
   color: InkColor,
-  boxed: boolean
+  boxed: boolean,
+  boxColor?: InkColor
 ): MathBlock | null {
   const s = rawText.trim();
 
@@ -157,10 +158,10 @@ function tryParseFractionFromText(
           prefix: prefix ? prefix.slice(0, 32) : undefined,
           numerator: normalizeMathText(numGroup[0]).slice(0, 64),
           denominator: normalizeMathText(denGroup[0]).slice(0, 48),
-          suffix: suffix ? suffix.slice(0, 32) : undefined,
+          suffix: suffix ? suffix.slice(0, 64) : undefined,
           color,
           boxed,
-          boxColor: boxed ? color : undefined,
+          boxColor: boxed ? (boxColor ?? color) : undefined,
         };
       }
     }
@@ -198,10 +199,10 @@ function tryParseFractionFromText(
             prefix: prefix ? prefix.slice(0, 32) : undefined,
             numerator: num.slice(0, 64),
             denominator: den.slice(0, 48),
-            suffix: suffix ? suffix.slice(0, 32) : undefined,
+            suffix: suffix ? suffix.slice(0, 64) : undefined,
             color,
             boxed,
-            boxColor: boxed ? color : undefined,
+            boxColor: boxed ? (boxColor ?? color) : undefined,
           };
         }
       }
@@ -349,7 +350,7 @@ export function sanitizeMathBlock(raw: Record<string, unknown>): MathBlock | nul
         denominator: normalizeMathText(raw.denominator).slice(0, 48),
         suffix:
           typeof raw.suffix === "string" && raw.suffix.trim()
-            ? normalizeMathText(raw.suffix).slice(0, 32)
+            ? normalizeMathText(raw.suffix).slice(0, 64)
             : undefined,
         color: sanitizeColor(raw.color, "white"),
         boxed: Boolean(raw.boxed),
@@ -357,14 +358,24 @@ export function sanitizeMathBlock(raw: Record<string, unknown>): MathBlock | nul
       };
     case "arrow":
       return { type: "arrow", col, color: sanitizeColor(raw.color, "white") };
-    case "answer":
+    case "answer": {
       if (typeof raw.text !== "string" || !raw.text.trim()) return null;
+      const ansBoxColor = sanitizeColor(raw.boxColor, "red");
+      const upgradedAnswerFraction = tryParseFractionFromText(
+        raw.text,
+        col,
+        "white",
+        true,
+        ansBoxColor
+      );
+      if (upgradedAnswerFraction) return upgradedAnswerFraction;
       return {
         type: "answer",
         col,
         text: normalizeMathText(raw.text).slice(0, 80),
-        boxColor: sanitizeColor(raw.boxColor, "red"),
+        boxColor: ansBoxColor,
       };
+    }
     case "graph": {
       const rawCurves = Array.isArray(raw.curves)
         ? (raw.curves as Array<Record<string, unknown>>)
