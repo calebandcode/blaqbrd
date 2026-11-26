@@ -994,11 +994,31 @@ INSTRUCTIONS:
         }
 
         if (call.name === "clear_blackboard") {
+          // Guard: never let Gemini Live accidentally wipe the board and destroy the active
+          // Verified Blueprint mid-lesson (e.g. right after Step 1)! Only allow clearing once
+          // the blueprint is finished or if no blueprint is active.
+          if (
+            this.blueprint &&
+            this.shownBlueprintSteps.size > 0 &&
+            this.shownBlueprintSteps.size < this.blueprint.steps.length
+          ) {
+            const nextStep = (this.activePlan?.currentStep ?? 0) + 1;
+            return {
+              id: call.id,
+              name: call.name,
+              response: {
+                result: `Do NOT clear the board mid-lesson. Continue the active blueprint by calling show_planned_step({ stepNumber: ${nextStep} }).`,
+              },
+            };
+          }
+
           const layout =
             args.layout === "two-column" ? "two-column" : "single";
           this.activePlan = null;
           this.blueprint = null;
           this.shownBlueprintSteps.clear();
+          this.clearBlueprintResumeTimer();
+          this.lastNudgedStep = 0;
           this.callbacks.onLessonPlan?.(null);
           this.callbacks.onClearBoard(layout);
           return {
