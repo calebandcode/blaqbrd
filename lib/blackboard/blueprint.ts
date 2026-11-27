@@ -295,7 +295,7 @@ export function sanitizeMathBlock(raw: Record<string, unknown>): MathBlock | nul
         boxed: Boolean(raw.boxed),
       };
     }
-    case "stackedCancel":
+    case "stackedCancel": {
       if (
         typeof raw.leftTerm !== "string" ||
         typeof raw.topNum !== "string" ||
@@ -304,18 +304,24 @@ export function sanitizeMathBlock(raw: Record<string, unknown>): MathBlock | nul
       ) {
         return null;
       }
+      const botSign: "+" | "-" = raw.botSign === "-" ? "-" : "+";
+      const rawTopSign: "+" | "-" = raw.topSign === "-" ? "-" : "+";
+      // Cancellation requires opposite signs (+3/-3 or -5/+5); if duplicated, invert topSign from botSign.
+      const topSign: "+" | "-" =
+        rawTopSign === botSign ? (botSign === "-" ? "+" : "-") : rawTopSign;
       return {
         type: "stackedCancel",
         col,
         leftTerm: raw.leftTerm.slice(0, 24),
-        topSign: raw.topSign === "-" ? "-" : "+",
+        topSign,
         topNum: raw.topNum.slice(0, 16),
         rhs: raw.rhs.slice(0, 24),
-        botSign: raw.botSign === "-" ? "-" : "+",
+        botSign,
         botNum: raw.botNum.slice(0, 16),
         opColor: "red",
         slashColor: "red",
       };
+    }
     case "divide":
       if (
         typeof raw.lhsNum !== "string" ||
