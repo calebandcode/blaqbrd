@@ -951,6 +951,12 @@ export default function BlackboardApp() {
           }
         },
         onDrawBlocks: (blocks, layout, delayMs) => {
+          // Lazily start audio recording at the exact moment the lesson begins (not during connect/blueprint wait)
+          if (!liveAudioRecorderRef.current && liveTutorRef.current) {
+            const audioRec = new LiveAudioSessionRecorder();
+            audioRec.start(liveTutorRef.current.getAudioStream());
+            liveAudioRecorderRef.current = audioRec;
+          }
           // Record semantic steps + exact audio timestamp so replay uses the real Gemini voice
           const rec = liveRecordingRef.current;
           if (rec && blocks.length > 0) {
@@ -1076,6 +1082,11 @@ export default function BlackboardApp() {
           }
         },
         onAiSpeakingChange: (speaking) => {
+          if (speaking && !liveAudioRecorderRef.current && liveTutorRef.current) {
+            const audioRec = new LiveAudioSessionRecorder();
+            audioRec.start(liveTutorRef.current.getAudioStream());
+            liveAudioRecorderRef.current = audioRec;
+          }
           setAiSpeaking(speaking);
         },
         onHandAutoLowered: () => {
@@ -1085,11 +1096,8 @@ export default function BlackboardApp() {
 
       tutor.setSpeakerMuted(!voiceEnabled);
       liveTutorRef.current = tutor;
-
-      // Quietly capture Gemini's real voice stream for authentic offline replay
-      const audioRec = new LiveAudioSessionRecorder();
-      audioRec.start(tutor.getAudioStream());
-      liveAudioRecorderRef.current = audioRec;
+      // Clear any previous recorder; it will start lazily on first speech or draw so t=0 matches the audio file
+      liveAudioRecorderRef.current = null;
 
       setShowTutorSettings(false);
 
@@ -1110,13 +1118,32 @@ export default function BlackboardApp() {
               }),
             })
               .then(async (res) => {
-                if (!res.ok) return null;
+                if (!res.ok) {
+                  console.warn("[blaqbrd] Blueprint request failed:", res.status);
+                  return null;
+                }
                 const data = (await res.json()) as {
                   blueprint?: VerifiedLessonBlueprint | null;
+                  fallbackReason?: string;
+                  fallbackDetail?: string;
                 };
+                if (!data.blueprint && data.fallbackReason) {
+                  console.warn(
+                    "[blaqbrd] Blueprint fallback:",
+                    data.fallbackReason,
+                    data.fallbackDetail ?? ""
+                  );
+                } else if (data.blueprint) {
+                  console.info(
+                    `[blaqbrd] Verified Blueprint loaded: "${data.blueprint.title}" (${data.blueprint.steps.length} steps)`
+                  );
+                }
                 return data.blueprint ?? null;
               })
-              .catch(() => null)
+              .catch((err) => {
+                console.warn("[blaqbrd] Blueprint fetch error:", err);
+                return null;
+              })
           : undefined;
 
       await tutor.connect(

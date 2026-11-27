@@ -263,7 +263,8 @@ export function sanitizeMathBlock(raw: Record<string, unknown>): MathBlock | nul
   switch (raw.type) {
     case "equation": {
       if (typeof raw.text !== "string" || !raw.text.trim()) return null;
-      const eqColor = sanitizeColor(raw.color, "white");
+      // Keep main derivation lines crisp white chalk; reserve color for side notes & highlights
+      const eqColor = col === "note" ? sanitizeColor(raw.color, "cyan") : "white";
       const upgradedMatrix = tryParseMatrixFromText(raw.text, col, eqColor);
       if (upgradedMatrix) return upgradedMatrix;
       const upgradedFraction = tryParseFractionFromText(raw.text, col, eqColor, false);

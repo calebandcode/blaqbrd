@@ -122,6 +122,8 @@ export class LiveAudioRecorder {
 export class LiveAudioPlayer {
   private ctx: AudioContext | null = null;
   private recordDest: MediaStreamAudioDestinationNode | null = null;
+  private keepAliveSource: ConstantSourceNode | null = null;
+  private keepAliveGain: GainNode | null = null;
   private nextStartTime = 0;
   private activeSources = new Set<AudioBufferSourceNode>();
   private muted = false;
@@ -135,6 +137,17 @@ export class LiveAudioPlayer {
     if (!this.ctx || this.ctx.state === "closed") {
       this.ctx = new AudioContext({ sampleRate: 24000 });
       this.recordDest = this.ctx.createMediaStreamDestination();
+      // Keep a silent real-time carrier feeding recordDest so Chrome's MediaRecorder
+      // never collapses silent pauses between steps (which would make saved audio drift ahead).
+      const keepAlive = this.ctx.createConstantSource();
+      keepAlive.offset.value = 0;
+      const keepAliveGain = this.ctx.createGain();
+      keepAliveGain.gain.value = 0;
+      keepAlive.connect(keepAliveGain);
+      keepAliveGain.connect(this.recordDest);
+      keepAlive.start();
+      this.keepAliveSource = keepAlive;
+      this.keepAliveGain = keepAliveGain;
       this.nextStartTime = this.ctx.currentTime;
     }
     if (this.ctx.state === "suspended") {
@@ -219,10 +232,15 @@ export class LiveAudioPlayer {
   public destroy() {
     this.clear();
     try {
+      this.keepAliveSource?.stop();
+      this.keepAliveSource?.disconnect();
+      this.keepAliveGain?.disconnect();
       this.ctx?.close();
     } catch {
       // ignore
     }
+    this.keepAliveSource = null;
+    this.keepAliveGain = null;
     this.ctx = null;
   }
 }

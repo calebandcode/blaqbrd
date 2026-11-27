@@ -5,6 +5,7 @@ import {
   VerifiedLessonStep,
   sanitizeMathBlock,
 } from "@/lib/blackboard/blueprint";
+import { formatGoldStandardTemplatesForPrompt } from "@/lib/blackboard/lessonTemplates";
 import { TutorPersonaId, getPersonaInstruction } from "@/lib/blackboard/tutorPrefs";
 import { MathBlock } from "@/lib/blackboard/types";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -43,15 +44,15 @@ Return ONLY a valid JSON object matching this exact schema:
 }
 
 STRICT PEDAGOGICAL & FORMATTING RULES:
-1. ALWAYS Write the Problem First (Step 1): Step 1 MUST ALWAYS write the original problem, equation, integral, or matrix cleanly at the top of the board (col="header", using type="equation", "fraction", or "matrix") BEFORE introducing formulas or doing any solving! Never jump straight into solving without putting the exact problem on the board first. (For conceptual requests like "Teach me SOHCAHTOA", Step 1 writes the topic heading/worked-example setup cleanly at the top.)
-2. STRICT 2-Block Step Cap & CHALK = SHORT MATH (NO Prose Paragraphs!): Break every lesson into 4 to 7 crisp, logical steps with **1 to 2 blocks MAX per step** (NEVER put 3+ blocks in a single step!).
+1. ALWAYS Write the Problem First (Step 1): Step 1 MUST ALWAYS write ONLY the original problem, equation, integral, or matrix cleanly at the top of the board (col="header", using type="equation", "fraction", or "matrix"), plus at most one optional side formula/diagram! NEVER put the first factoring, substitution, or solving step into Step 1 — factoring/solving always begins in Step 2. (For conceptual requests like "Teach me SOHCAHTOA", Step 1 writes the topic heading/worked-example setup cleanly at the top.)
+2. STRICT 2-Block Step Cap & CHALK = SHORT MATH (NO Prose Paragraphs!): Break every lesson into 4 to 10 crisp, logical micro-steps with **1 to 2 blocks MAX per step** (NEVER put 3+ blocks in a single step!).
    - Keep EVERY chalk block ("equation", "note", "answer") short and scannable (**under ~45 characters** of clean math/symbols like "PX = XQ → X midpoint of PQ", "XY ∥ QR → Y midpoint of PR", "Area(XYZQ) = 2", "Ratio = 2 : 1").
    - NEVER write long English sentences or multi-clause paragraphs onto the blackboard — put all full theorem explanations and reasoning in narrationGuide (which the teacher speaks aloud!).
    - NEVER output jokes, self-corrections, or scratchpad comments ("just kidding", "not this one", "actually", "...") on the board! Do ALL verification privately in your thinking before emitting clean final JSON.
 3. Split the Board — Main Flow (Left, White) vs. Scratchpad (Right, Cyan/Yellow):
    - Left/Main column (col="center" in single layout): ONLY the clean sequential main derivation in big white chalk (type="equation", "fraction", "matrix", etc.). NEVER build a whole lesson out of "note" blocks — even for geometry or word problems, put the main equations/deductions in white "equation" blocks and always finish with a red-boxed "answer"!
    - Right Scratchpad (col="note", cyan or yellow chalk): ONLY short formulas, theorem tags (e.g. "Midpoint Theorem"), u-substitutions (e.g. "u = 2x, du = 2 dx"), 2×2 sub-determinants, GCF/factoring pair checks (e.g. "GCF = 4", "× → +6, + → -5"), and coefficient lists ("a = 2, b = -5, c = -3"). Use boxed=true for key formulas and boxed=false for quick scratch checks.
-4. Explicit Substitutions & ZERO Hand-Waving: Never do mental arithmetic and NEVER skip the middle calculation with phrases like "after simplifying, we get the final answer"! Always show the explicit substitution line FIRST (e.g. "3^2 + 4^2 = c^2"), then the evaluated/combined line ("9 + 16 = c^2"), then the simplified line ("25 = c^2"), then the final answer ("c = 5"). Every number in the final answer MUST visibly follow from the previous line on the board.
+4. Explicit Substitutions & ZERO Hand-Waving: Never do mental arithmetic and NEVER skip the middle calculation with phrases like "after simplifying, we get the final answer"! Always show the explicit substitution line FIRST (e.g. "3^2 + 4^2 = c^2"), then the evaluated/combined line ("9 + 16 = c^2"), then the simplified line ("25 = c^2"), then the inverse operation line ("c = √25"), then the final answer ("c = 5"). Every number in the final answer MUST visibly follow from the previous line on the board.
 5. Rich Visual Math Vocabulary:
    - Use "fraction" for stacked fractions (Quadratic Formula, rational expressions, trig ratios like sin(θ) = Opposite / Hypotenuse, derivatives/integrals with fractions) instead of ugly flat inline slashes!
    - Use "stackedCancel" whenever adding/subtracting a constant from both sides, and "divide" (with "cancel") whenever dividing both sides.
@@ -64,7 +65,7 @@ STRICT PEDAGOGICAL & FORMATTING RULES:
 7. Final Step (NO Duplicate Final Line!): Always finish final results with a red box — use "type": "answer" (boxColor="red"), OR if a final answer is a stacked "fraction" or a "matrix" (like final AB = [...] and final BA = [...]), set "boxed": true and "boxColor": "red"! NEVER write the exact same final simplified expression as an unboxed block right before a boxed answer. For two-part or two-column problems, box EACH final answer in red!
 8. Thorough, Adaptive Teacher Narration: Write each step's narrationGuide like Sal Khan or The Organic Chemistry Tutor speaking directly to a student. Keep simple setup steps crisp (1-2 sentences), and give dense steps (like multiplying matrix rows by columns, substituting into the quadratic formula, or integrating term-by-term) a complete number-by-number spoken walkthrough explaining every entry, sign, and WHY it works — never hand-wave or cut an explanation short!
 9. Math Text Syntax: Use ^ for superscripts (e.g. "x^2", "x^{n-1}"), _ for subscripts (e.g. "x_1"), and unicode symbols (√, ±, ×, ÷, ≤, ≥, ≠, π, ·, θ, °). NEVER write "sqrt(...)", "frac(...)", LaTeX backslashes (\\frac, \\sqrt, \\pm), or inline "[[a,b],[c,d]]" inside equation/note text — ALWAYS use the "fraction" block for stacked fractions, unicode "√" for square roots, and the "matrix" block (with brackets="square" for matrices like A = [...] and brackets="det" for determinants) for matrices!
-10. Concept Requests: If the student asks to learn a concept (e.g. "Teach me SOHCAHTOA" or "Explain derivatives"), include the visual diagram/formula AND one concrete worked example all the way to the boxed final answer.`;
+10. Concept Requests: If the student asks to learn a concept (e.g. "Teach me SOHCAHTOA" or "Explain derivatives"), include the visual diagram/formula AND one concrete worked example all the way to the boxed final answer.${formatGoldStandardTemplatesForPrompt()}`;
 
 export async function POST(req: NextRequest) {
   try {
@@ -91,13 +92,13 @@ export async function POST(req: NextRequest) {
     const supabase = await createSupabaseServerClient();
     const user = supabase ? (await supabase.auth.getUser()).data.user : null;
     if (!user) {
-      const allowed = await consumeGuestIpRateLimit(req.headers, "plan-lesson", 8);
+      const allowed = await consumeGuestIpRateLimit(req.headers, "plan-lesson", 25);
       if (!allowed) {
-        return NextResponse.json({ blueprint: null });
+        return NextResponse.json({ blueprint: null, fallbackReason: "rate_limit" });
       }
     }
 
-    const ai = new GoogleGenAI({ apiKey });
+    const ai = new GoogleGenAI({ apiKey, apiVersion: "v1beta" });
 
     const parts: Array<
       | { text: string }
@@ -129,9 +130,10 @@ export async function POST(req: NextRequest) {
       : "";
 
     // Use gemini-2.5-pro for uploaded photos (geometry diagrams, handwritten notes, tick/parallel marks)
-    // and fast gemini-2.5-flash for typed text prompts.
+    // and fast gemini-2.5-flash with a leaner thinking budget for typed text prompts.
     const model = imageBase64 ? "gemini-2.5-pro" : "gemini-2.5-flash";
     const timeoutMs = imageBase64 ? 25_000 : 16_000;
+    const thinkingBudget = imageBase64 ? 2048 : 768;
 
     const timeoutPromise = new Promise<null>((resolve) => {
       setTimeout(() => resolve(null), timeoutMs);
@@ -145,22 +147,34 @@ export async function POST(req: NextRequest) {
         responseMimeType: "application/json",
         temperature: 0.2,
         thinkingConfig: {
-          thinkingBudget: 2048,
+          thinkingBudget,
         },
       },
     });
 
     const response = await Promise.race([generatePromise, timeoutPromise]);
     if (!response) {
-      return NextResponse.json({ blueprint: null });
+      return NextResponse.json({ blueprint: null, fallbackReason: "timeout" });
     }
 
     const rawText = response.text?.trim();
     if (!rawText) {
-      return NextResponse.json({ blueprint: null });
+      return NextResponse.json({ blueprint: null, fallbackReason: "empty" });
     }
 
-    const parsed = JSON.parse(rawText) as {
+    // Strip markdown code fences if the model wrapped JSON, and tolerate stray unescaped LaTeX backslashes
+    const cleanedJson = rawText
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
+    const firstBrace = cleanedJson.indexOf("{");
+    const lastBrace = cleanedJson.lastIndexOf("}");
+    const jsonSlice =
+      firstBrace >= 0 && lastBrace > firstBrace
+        ? cleanedJson.slice(firstBrace, lastBrace + 1)
+        : cleanedJson;
+
+    type RawBlueprintPayload = {
       title?: string;
       layout?: "single" | "two-column";
       steps?: Array<{
@@ -170,6 +184,15 @@ export async function POST(req: NextRequest) {
         blocks?: Array<Record<string, unknown>>;
       }>;
     };
+
+    let parsed: RawBlueprintPayload;
+    try {
+      parsed = JSON.parse(jsonSlice) as RawBlueprintPayload;
+    } catch {
+      // Repair common unescaped single backslashes (e.g. \frac, \sqrt, \cdot) inside JSON strings
+      const repaired = jsonSlice.replace(/\\(?!["\\/bfnrtu])/g, "\\\\");
+      parsed = JSON.parse(repaired) as RawBlueprintPayload;
+    }
 
     const sanitizedSteps: VerifiedLessonStep[] = [];
     for (const rawStep of parsed.steps ?? []) {
@@ -189,27 +212,30 @@ export async function POST(req: NextRequest) {
             : `Step ${stepNumber}`,
         narrationGuide:
           typeof rawStep.narrationGuide === "string" && rawStep.narrationGuide.trim()
-            ? rawStep.narrationGuide.trim().slice(0, 900)
+            ? rawStep.narrationGuide.trim().slice(0, 1200)
             : `Explain Step ${stepNumber} clearly.`,
         blocks,
       });
-      if (sanitizedSteps.length >= 8) break;
+      if (sanitizedSteps.length >= 10) break;
     }
 
     if (sanitizedSteps.length === 0) {
-      return NextResponse.json({ blueprint: null });
+      return NextResponse.json({ blueprint: null, fallbackReason: "empty" });
     }
 
-    // Deterministic guard: never repeat the exact final answer as a plain equation right before the red box
+    // Deterministic guard: never repeat ANY exact final answer as a plain equation right before the red box(es)
     if (sanitizedSteps.length >= 2) {
       const lastStep = sanitizedSteps[sanitizedSteps.length - 1];
       const prevStep = sanitizedSteps[sanitizedSteps.length - 2];
-      const finalAnswer = lastStep.blocks.find((b) => b.type === "answer");
-      if (finalAnswer && finalAnswer.type === "answer") {
-        const norm = (s: string) => s.replace(/^[=\s]+/, "").replace(/\s+/g, "").toLowerCase();
-        const ansNorm = norm(finalAnswer.text);
+      const norm = (s: string) => s.replace(/^[=\s]+/, "").replace(/\s+/g, "").toLowerCase();
+      const finalAnswers = new Set(
+        lastStep.blocks
+          .filter((b): b is Extract<MathBlock, { type: "answer" }> => b.type === "answer")
+          .map((b) => norm(b.text))
+      );
+      if (finalAnswers.size > 0) {
         prevStep.blocks = prevStep.blocks.filter(
-          (b) => !(b.type === "equation" && norm(b.text) === ansNorm)
+          (b) => !(b.type === "equation" && finalAnswers.has(norm(b.text)))
         );
         if (prevStep.blocks.length === 0) {
           sanitizedSteps.splice(sanitizedSteps.length - 2, 1);
@@ -230,8 +256,14 @@ export async function POST(req: NextRequest) {
     };
 
     return NextResponse.json({ blueprint });
-  } catch {
+  } catch (err) {
+    const detail = err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160);
+    console.error("[plan-lesson] Blueprint generation error:", detail);
     // Graceful fallback: live tutor will seamlessly use on-the-fly draw_on_blackboard
-    return NextResponse.json({ blueprint: null });
+    return NextResponse.json({
+      blueprint: null,
+      fallbackReason: "error",
+      fallbackDetail: detail,
+    });
   }
 }
