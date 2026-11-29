@@ -160,7 +160,15 @@ export class LiveBoardStreamer {
    */
   public cancelPending() {
     const cutoff = this.currentTime;
-    const kept = this.items.filter((item) => item.startTime <= cutoff);
+    // Keep any block (stepIndex) that has already started drawing so an interruption
+    // never chops an equation in half mid-stroke (e.g. leaving "f(x) = 3\" on screen).
+    const startedBlocks = new Set<number>();
+    for (const item of this.items) {
+      if (item.startTime <= cutoff) {
+        startedBlocks.add(item.stepIndex);
+      }
+    }
+    const kept = this.items.filter((item) => startedBlocks.has(item.stepIndex));
     if (kept.length === this.items.length) return;
     this.items = kept;
     this.lastEndTime = kept.reduce(

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import {
   VerifiedLessonBlueprint,
   VerifiedLessonStep,
@@ -129,37 +129,76 @@ export async function POST(req: NextRequest) {
       ? `\n\nTEACHING STYLE PREFERENCE:\n${getPersonaInstruction(body.persona)}`
       : "";
 
-    // Use gemini-2.5-pro for uploaded photos (geometry diagrams, handwritten notes, tick/parallel marks)
-    // and fast gemini-2.5-flash with a leaner thinking budget for typed text prompts.
-    const model = imageBase64 ? "gemini-2.5-pro" : "gemini-2.5-flash";
-    const timeoutMs = imageBase64 ? 25_000 : 16_000;
-    const thinkingBudget = imageBase64 ? 2048 : 768;
-
-    const timeoutPromise = new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), timeoutMs);
-    });
-
-    const generatePromise = ai.models.generateContent({
-      model,
-      contents: [{ role: "user", parts }],
-      config: {
-        systemInstruction: `${BLUEPRINT_SYSTEM_PROMPT}${personaNote}`,
-        responseMimeType: "application/json",
-        temperature: 0.2,
+    // Try gemini-3.8-flash first (low thinking for text, medium for photos).
+    // If 3.8-flash hits a transient 503/429 demand spike or error, automatically fall back
+    // to gemini-2.5-flash (text) or gemini-2.5-pro (photo) so we still deliver a Verified Blueprint.
+    type PlannerAttempt = {
+      model: string;
+      timeoutMs: number;
+      thinkingConfig: { thinkingLevel: ThinkingLevel } | { thinkingBudget: number };
+    };
+    const attempts: PlannerAttempt[] = [
+      {
+        model: "gemini-3.8-flash",
+        timeoutMs: imageBase64 ? 22_000 : 12_000,
         thinkingConfig: {
-          thinkingBudget,
+          thinkingLevel: imageBase64 ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW,
         },
       },
-    });
+      {
+        model: imageBase64 ? "gemini-2.5-pro" : "gemini-2.5-flash",
+        timeoutMs: imageBase64 ? 22_000 : 14_000,
+        thinkingConfig: {
+          thinkingBudget: imageBase64 ? 2048 : 768,
+        },
+      },
+    ];
 
-    const response = await Promise.race([generatePromise, timeoutPromise]);
-    if (!response) {
-      return NextResponse.json({ blueprint: null, fallbackReason: "timeout" });
+    let rawText = "";
+    let lastErrorDetail = "";
+    let timedOut = false;
+
+    for (const attempt of attempts) {
+      const timeoutPromise = new Promise<"TIMEOUT">((resolve) => {
+        setTimeout(() => resolve("TIMEOUT"), attempt.timeoutMs);
+      });
+      try {
+        const generatePromise = ai.models.generateContent({
+          model: attempt.model,
+          contents: [{ role: "user", parts }],
+          config: {
+            systemInstruction: `${BLUEPRINT_SYSTEM_PROMPT}${personaNote}`,
+            responseMimeType: "application/json",
+            temperature: 0.2,
+            thinkingConfig: attempt.thinkingConfig,
+          },
+        });
+        const result = await Promise.race([generatePromise, timeoutPromise]);
+        if (result === "TIMEOUT") {
+          timedOut = true;
+          console.warn(`[plan-lesson] ${attempt.model} timed out after ${attempt.timeoutMs}ms, trying fallback...`);
+          continue;
+        }
+        const text = result.text?.trim() ?? "";
+        if (text) {
+          rawText = text;
+          break;
+        }
+      } catch (attemptErr) {
+        lastErrorDetail =
+          attemptErr instanceof Error
+            ? attemptErr.message.slice(0, 160)
+            : String(attemptErr).slice(0, 160);
+        console.warn(`[plan-lesson] ${attempt.model} failed (${lastErrorDetail}), trying fallback...`);
+      }
     }
 
-    const rawText = response.text?.trim();
     if (!rawText) {
-      return NextResponse.json({ blueprint: null, fallbackReason: "empty" });
+      return NextResponse.json({
+        blueprint: null,
+        fallbackReason: lastErrorDetail ? "error" : timedOut ? "timeout" : "empty",
+        ...(lastErrorDetail ? { fallbackDetail: lastErrorDetail } : {}),
+      });
     }
 
     // Strip markdown code fences if the model wrapped JSON, and tolerate stray unescaped LaTeX backslashes
@@ -196,8 +235,24 @@ export async function POST(req: NextRequest) {
 
     const sanitizedSteps: VerifiedLessonStep[] = [];
     for (const rawStep of parsed.steps ?? []) {
+      // Split any equation block that accidentally joins multiple lines via \quad, \qquad, or \\
+      // so they stack cleanly vertically instead of overflowing horizontally off-screen.
+      const expandedRawBlocks: Array<Record<string, unknown>> = [];
+      for (const b of rawStep.blocks ?? []) {
+        if (b && b.type === "equation" && typeof b.text === "string" && /\\q?quad\b|\\\\|\n/.test(b.text)) {
+          const parts = b.text
+            .split(/\\q?quad\b|\\\\|\n/)
+            .map((p) => p.trim())
+            .filter(Boolean);
+          for (const part of parts) {
+            expandedRawBlocks.push({ ...b, text: part });
+          }
+        } else {
+          expandedRawBlocks.push(b);
+        }
+      }
       // Enforce max 2 blocks per step so long problems never dump 8-line walls of text in one step
-      const blocks = (rawStep.blocks ?? [])
+      const blocks = expandedRawBlocks
         .map((b) => sanitizeMathBlock(b))
         .filter((b): b is MathBlock => b !== null)
         .slice(0, 2);

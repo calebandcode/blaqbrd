@@ -50,8 +50,17 @@ export function normalizeMathText(input: string): string {
     return mapped.length > 1 ? `^{${mapped}}` : `^${mapped}`;
   });
 
+  // Unwrap LaTeX text wrappers (\text{...}, \mathrm{...}, \textbf{...}, \operatorname{...})
+  // so literal "text" never leaks onto the blackboard.
+  for (let pass = 0; pass < 4; pass++) {
+    const prev = s;
+    s = s.replace(/\\(?:text|mathrm|mathbf|textbf|operatorname)\{([^{}]+)\}/g, "$1");
+    if (s === prev) break;
+  }
+
   // Replace common LaTeX commands with clean unicode symbols
   s = s
+    .replace(/\\\\/g, " ")
     .replace(/\\int\b/g, "∫")
     .replace(/\\sum\b/g, "∑")
     .replace(/\\pm\b/g, "±")
