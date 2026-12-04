@@ -2883,8 +2883,8 @@ export default function BlackboardApp() {
             </>
           )}
 
-          {/* Main Google Meet-Style Control Pill (2 tidy rows on mobile, single pill on desktop) */}
-          <div className="pointer-events-auto flex w-full max-w-4xl flex-col items-center gap-2 rounded-3xl border border-zinc-800/90 bg-[#18181b]/95 px-3 py-2.5 shadow-[0_12px_40px_rgba(0,0,0,0.85)] backdrop-blur-md sm:w-auto sm:flex-row sm:flex-nowrap sm:gap-2.5 sm:rounded-full sm:px-4 sm:py-2">
+          {/* Main Google Meet-Style Control Pill (2 tidy rows on mobile/tablet, single pill on desktop) */}
+          <div className="pointer-events-auto flex w-full max-w-[96vw] flex-col items-center gap-2 rounded-3xl border border-zinc-800/90 bg-[#18181b]/95 px-3 py-2.5 shadow-[0_12px_40px_rgba(0,0,0,0.85)] backdrop-blur-md lg:w-auto lg:max-w-6xl lg:flex-row lg:flex-nowrap lg:gap-2.5 lg:rounded-full lg:px-4 lg:py-2">
             {/* Live Mode Controls */}
             {isLiveActive ? (
               <div className="flex items-center gap-2">
@@ -2954,9 +2954,9 @@ export default function BlackboardApp() {
                 </button>
               </div>
             ) : (
-              /* Demo Lesson Transport + Timeline (clean top row on mobile) */
+              /* Demo Lesson Transport + Timeline (clean top row on mobile/tablet) */
               compiled && (
-                <div className="flex w-full items-center gap-2 sm:w-auto sm:flex-1">
+                <div className="flex w-full items-center gap-2 lg:w-auto lg:flex-1">
                   <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
                     <button
                       type="button"
@@ -3015,7 +3015,7 @@ export default function BlackboardApp() {
                     </button>
                   </div>
 
-                  <div className="relative flex flex-1 items-center px-1 sm:min-w-[180px]">
+                  <div className="relative flex flex-1 items-center px-1 lg:min-w-[140px] xl:min-w-[200px]">
                     <input
                       type="range"
                       min={0}
@@ -3056,10 +3056,10 @@ export default function BlackboardApp() {
               )
             )}
 
-            <div className="hidden h-6 w-px bg-zinc-800 sm:block" />
+            <div className="hidden h-6 w-px bg-zinc-800 lg:block" />
 
             {/* Shared Classroom Action Buttons (clean single row on mobile & desktop) */}
-            <div className="flex w-full items-center justify-center gap-1.5 sm:w-auto">
+            <div className="flex w-full shrink-0 flex-wrap items-center justify-center gap-1.5 lg:w-auto lg:flex-nowrap">
               {/* Speaker Mute / Unmute */}
               <button
                 type="button"
@@ -3140,7 +3140,7 @@ export default function BlackboardApp() {
                   <path d="M9 11l3 3L22 4" />
                   <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
                 </svg>
-                <span className="hidden sm:inline">
+                <span className="hidden xl:inline">
                   {isRequestingPractice ? "Loading..." : "Try one"}
                 </span>
               </button>
