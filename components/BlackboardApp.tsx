@@ -11,6 +11,7 @@ import React, {
 import dynamic from "next/dynamic";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { DEMO_LESSONS } from "@/lib/blackboard/demoLessons";
+import { getCalc1LessonById } from "@/lib/courses/calc1";
 import { compileLesson } from "@/lib/blackboard/strokeEngine";
 import {
   ExcalidrawStrokeCache,
@@ -45,6 +46,7 @@ import {
   WorksheetProblem,
   getNotebooksServerSnapshot,
   getNotebooksSnapshot,
+  markBuiltInCourseDismissed,
   subscribeNotebooks,
   updateNotebooks,
 } from "@/lib/blackboard/notebooks";
@@ -854,7 +856,11 @@ export default function BlackboardApp() {
     async (
       initialPrompt?: string,
       initialImageJpeg?: string,
-      meta?: { title?: string; notebookId?: string }
+      meta?: {
+        title?: string;
+        notebookId?: string;
+        verifiedBlueprint?: VerifiedLessonBlueprint;
+      }
     ) => {
       // Save any previous live board before starting a fresh session
       flushLiveRecording();
@@ -1101,13 +1107,23 @@ export default function BlackboardApp() {
 
       setShowTutorSettings(false);
 
-      // Pre-solve typed prompts / worksheet items / homework photos into a verified blueprint
+      // If a pre-verified course blueprint is supplied (Guided Course Mode),
+      // resolve it immediately (0ms, zero /api/plan-lesson latency or drift).
+      // Otherwise, pre-solve typed prompts / worksheet items / homework photos
       // in parallel with Gemini 3.8 Live WebSocket handshake + mic warm-up.
       const shouldPlanBlueprint =
+        !meta?.verifiedBlueprint &&
         !isInternalPractice &&
         (Boolean(initialPrompt?.trim()) || Boolean(initialImageJpeg));
       const blueprintPromise: Promise<VerifiedLessonBlueprint | null> | undefined =
-        shouldPlanBlueprint
+        meta?.verifiedBlueprint
+          ? (() => {
+              console.info(
+                `[blaqbrd] Verified Course Blueprint loaded instantly: "${meta.verifiedBlueprint.title}" (${meta.verifiedBlueprint.steps.length} steps)`
+              );
+              return Promise.resolve(meta.verifiedBlueprint);
+            })()
+          : shouldPlanBlueprint
           ? fetch("/api/plan-lesson", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -1129,14 +1145,22 @@ export default function BlackboardApp() {
                 };
                 if (!data.blueprint && data.fallbackReason) {
                   console.warn(
-                    "[blaqbrd] Blueprint fallback:",
+                    "[blaqbrd][PLANNER FALLBACK — running freehand without blueprint!]",
                     data.fallbackReason,
                     data.fallbackDetail ?? ""
                   );
                 } else if (data.blueprint) {
-                  console.info(
-                    `[blaqbrd] Verified Blueprint loaded: "${data.blueprint.title}" (${data.blueprint.steps.length} steps)`
+                  console.groupCollapsed(
+                    `[blaqbrd][PLANNER → LIVE] "${data.blueprint.title}" (${data.blueprint.steps.length} steps)`
                   );
+                  console.log("Full VerifiedLessonBlueprint:", data.blueprint);
+                  data.blueprint.steps.forEach((st) => {
+                    console.log(`Step ${st.stepNumber}: ${st.label}`, {
+                      blocks: st.blocks,
+                      narrationGuide: st.narrationGuide,
+                    });
+                  });
+                  console.groupEnd();
                 }
                 return data.blueprint ?? null;
               })
@@ -1234,10 +1258,21 @@ export default function BlackboardApp() {
       return;
     }
 
-    const audioStream =
-      isLiveActive && liveTutorRef.current
-        ? liveTutorRef.current.getAudioStream()
-        : null;
+    let audioStream: MediaStream | null = null;
+    if (isLiveActive && liveTutorRef.current) {
+      audioStream = liveTutorRef.current.getAudioStream();
+    } else if (replayAudioRef.current?.audio) {
+      const audioEl = replayAudioRef.current.audio as HTMLAudioElement & {
+        captureStream?: () => MediaStream;
+        mozCaptureStream?: () => MediaStream;
+      };
+      try {
+        audioStream =
+          audioEl.captureStream?.() ?? audioEl.mozCaptureStream?.() ?? null;
+      } catch {
+        audioStream = null;
+      }
+    }
 
     const started = recorder.start({
       audioStream,
@@ -1494,6 +1529,7 @@ export default function BlackboardApp() {
   };
 
   const handleDeleteNotebook = useCallback((id: string) => {
+    markBuiltInCourseDismissed(id);
     updateNotebooks((prev) => prev.filter((nb) => nb.id !== id));
     if (authUserIdRef.current) {
       void deleteCloudNotebook(authUserIdRef.current, id);
@@ -1526,10 +1562,19 @@ export default function BlackboardApp() {
       if (authUserIdRef.current) {
         void upsertCloudNotebook(authUserIdRef.current, updatedNotebook);
       }
+      const verifiedLesson = problem.verifiedLessonId
+        ? getCalc1LessonById(problem.verifiedLessonId)
+        : undefined;
       void startLiveSession(
-        `From worksheet "${notebook.title}", Problem ${problem.number}: ${problem.statement}`,
+        verifiedLesson
+          ? verifiedLesson.problem
+          : `From worksheet "${notebook.title}", Problem ${problem.number}: ${problem.statement}`,
         undefined,
-        { title: problem.statement, notebookId: notebook.id }
+        {
+          title: verifiedLesson ? verifiedLesson.title : problem.statement,
+          notebookId: notebook.id,
+          verifiedBlueprint: verifiedLesson?.blueprint,
+        }
       );
     },
     [startLiveSession]

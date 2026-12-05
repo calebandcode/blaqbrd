@@ -126,6 +126,10 @@ export function normalizeMathText(input: string): string {
     formatInlineFrac(a, b)
   );
 
+  // Catch stray "frac d dx" / "\frac d dx" -> "d/dx"
+  s = s.replace(/\\?frac\s*\{?\s*d\s*\}?\s*\{?\s*dx\s*\}?/gi, "d/dx");
+  s = s.replace(/\\?frac\s*\{?\s*dy\s*\}?\s*\{?\s*dx\s*\}?/gi, "dy/dx");
+
   // Collapse extra spaces
   return s.replace(/\s{2,}/g, " ").trim();
 }
@@ -633,6 +637,113 @@ export function sanitizeMathBlock(raw: Record<string, unknown>): MathBlock | nul
     default:
       return null;
   }
+}
+
+export interface BlueprintVerification {
+  checkMethod?: string;
+  passed?: boolean;
+}
+
+export interface BlueprintQualityReport {
+  ok: boolean;
+  issues: string[];
+}
+
+/**
+ * Deterministic quality gate for AI-generated blueprints.
+ * Flags skipped steps, failed math self-checks, missing boxed final answers,
+ * raw LaTeX leaks, or long prose walls so /api/plan-lesson can auto-retry.
+ */
+export function evaluateBlueprintQuality(
+  blueprint: VerifiedLessonBlueprint,
+  verification?: BlueprintVerification | null
+): BlueprintQualityReport {
+  const issues: string[] = [];
+
+  if (verification && verification.passed === false) {
+    issues.push(
+      `Self-verification failed (${verification.checkMethod || "check did not pass"}) — re-solve and verify every sign.`
+    );
+  }
+
+  if (blueprint.steps.length < 3) {
+    issues.push(
+      `Only ${blueprint.steps.length} step(s) generated — break into at least 3 explicit micro-steps (problem setup, operation, boxed answer).`
+    );
+  }
+
+  const lastStep = blueprint.steps[blueprint.steps.length - 1];
+  const hasBoxedFinal =
+    lastStep?.blocks.some(
+      (b) =>
+        b.type === "answer" ||
+        ((b.type === "fraction" || b.type === "matrix") && b.boxed)
+    ) ?? false;
+  if (!hasBoxedFinal) {
+    issues.push("Final step is missing a red-boxed final answer block.");
+  }
+
+  for (const step of blueprint.steps) {
+    for (const block of step.blocks) {
+      const texts: string[] = [];
+      if (
+        block.type === "equation" ||
+        block.type === "note" ||
+        block.type === "answer"
+      ) {
+        texts.push(block.text);
+      } else if (block.type === "fraction") {
+        texts.push(block.numerator, block.denominator);
+      }
+
+      for (const t of texts) {
+        if (/\\(?:frac|sqrt|text|mathrm|textbf|left|right)\b|\$\$/.test(t)) {
+          issues.push(`Raw LaTeX leaked into chalk text: "${t.slice(0, 40)}"`);
+          break;
+        }
+      }
+
+      if (
+        (block.type === "equation" || block.type === "answer") &&
+        block.text.length > 76
+      ) {
+        issues.push(
+          `Step ${step.stepNumber} chalk line is too long (${block.text.length} chars) — keep chalk concise and put prose in narrationGuide.`
+        );
+      }
+
+      // Catch fraction blocks that prematurely chain the final evaluated result in suffix (e.g. "(0^2 - 5)/2 = -5/2")
+      // Allow indeterminate form checks like "= 0/0" or "= ∞/∞".
+      if (
+        block.type === "fraction" &&
+        step.stepNumber < blueprint.steps.length &&
+        block.suffix &&
+        /^\s*=/.test(block.suffix) &&
+        !/0\s*\/\s*0|∞\s*\/\s*∞/i.test(block.suffix)
+      ) {
+        issues.push(
+          `Step ${step.stepNumber} puts "${block.suffix}" on the same fraction line — put the evaluated result in the next step instead.`
+        );
+      }
+
+      // Catch joined multi-operation equations (e.g. "f'(x) = 3(2)x + 5 = 6x + 5" or "y - 5 = 10(x - 2) → y = 10x - 15")
+      if (block.type === "equation" && block.col !== "header") {
+        const equalsCount = (block.text.match(/(?<![<>!])=(?![=])/g) ?? []).length;
+        const hasChainedArrow =
+          /→|=>/.test(block.text) && !/\blim\b|x\s*→/i.test(block.text);
+        if (equalsCount >= 2 || hasChainedArrow) {
+          issues.push(
+            `Step ${step.stepNumber} chains multiple operations on one line ("${block.text.slice(0, 48)}") — split into separate sequential steps (1 operation per step).`
+          );
+        }
+      }
+    }
+  }
+
+  return {
+    ok: issues.length === 0,
+    issues,
+  };
 }
 
 /** Compact human-readable preview of a step's blocks so Gemini Live knows exactly what will appear. */

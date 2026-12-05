@@ -1,8 +1,12 @@
+import { CALC1_COURSE } from "@/lib/courses/calc1";
+
 export interface WorksheetProblem {
   id: string;
   number: string;
   statement: string;
   completed: boolean;
+  /** Optional ID linking to a hand-verified course blueprint for 0ms deterministic lessons. */
+  verifiedLessonId?: string;
 }
 
 export interface WorksheetNotebook {
@@ -14,8 +18,26 @@ export interface WorksheetNotebook {
 }
 
 const NOTEBOOKS_STORAGE_KEY = "blaqbrd_notebooks_v1";
+const CALC1_DISMISSED_KEY = "blaqbrd_calc1_folder_dismissed_v1";
+
+export const CALC1_COURSE_NOTEBOOK: WorksheetNotebook = {
+  id: "nb-course-calc1",
+  title: "Calculus I",
+  sourceName: "Verified Course · 3 Units",
+  createdAt: 1733350000000,
+  problems: CALC1_COURSE.units.flatMap((unit) =>
+    unit.lessons.map((lesson, idx) => ({
+      id: lesson.id,
+      number: `${unit.number}.${idx + 1}`,
+      statement: `${lesson.title} — ${lesson.problem}`,
+      completed: false,
+      verifiedLessonId: lesson.id,
+    }))
+  ),
+};
 
 export const DEMO_NOTEBOOKS: WorksheetNotebook[] = [
+  CALC1_COURSE_NOTEBOOK,
   {
     id: "nb-demo-algebra",
     title: "Algebra II Practice Sheet",
@@ -64,6 +86,29 @@ export function getNotebooksServerSnapshot(): WorksheetNotebook[] {
   return DEMO_NOTEBOOKS;
 }
 
+export function markBuiltInCourseDismissed(notebookId: string): void {
+  if (typeof window === "undefined") return;
+  if (notebookId === CALC1_COURSE_NOTEBOOK.id) {
+    try {
+      window.localStorage.setItem(CALC1_DISMISSED_KEY, "1");
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function withBuiltInCourseNotebooks(
+  list: WorksheetNotebook[]
+): WorksheetNotebook[] {
+  const hasCalc1 = list.some((nb) => nb.id === CALC1_COURSE_NOTEBOOK.id);
+  if (hasCalc1) return list;
+  const dismissed =
+    typeof window !== "undefined" &&
+    window.localStorage.getItem(CALC1_DISMISSED_KEY) === "1";
+  if (dismissed) return list;
+  return [CALC1_COURSE_NOTEBOOK, ...list];
+}
+
 export function getNotebooksSnapshot(): WorksheetNotebook[] {
   if (typeof window === "undefined") return DEMO_NOTEBOOKS;
   try {
@@ -75,9 +120,17 @@ export function getNotebooksSnapshot(): WorksheetNotebook[] {
       return cachedSnapshot;
     }
     const parsed = JSON.parse(raw);
-    cachedSnapshot = Array.isArray(parsed)
+    const list: WorksheetNotebook[] = Array.isArray(parsed)
       ? (parsed as WorksheetNotebook[])
       : [];
+
+    const merged = withBuiltInCourseNotebooks(list);
+    if (merged !== list) {
+      const serialized = JSON.stringify(merged);
+      window.localStorage.setItem(NOTEBOOKS_STORAGE_KEY, serialized);
+      cachedRaw = serialized;
+    }
+    cachedSnapshot = merged;
     return cachedSnapshot;
   } catch {
     cachedSnapshot = DEMO_NOTEBOOKS;

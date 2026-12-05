@@ -1,4 +1,5 @@
 import { VerifiedLessonBlueprint } from "./blueprint";
+import { getCalc1LessonById, matchCalc1Lessons } from "@/lib/courses/calc1";
 
 /**
  * Universal 4-Stage Class Arc modeled on The Organic Chemistry Tutor & Sal Khan.
@@ -120,6 +121,94 @@ export const GOLD_STANDARD_TEMPLATES: GoldStandardTemplateExample[] = [
             "24 divided by 3 is 8, so our final answer is x equals 8. Quick mental check: on the left, 5 times 8 is 40 minus 9 equals 31; on the right, 2 times 8 is 16 plus 15 also equals 31. Both sides match, so x equals 8 is verified.",
           blocks: [
             { type: "answer", col: "center", text: "x = 8", boxColor: "red" },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    category: "Calculus (Atomic Step-by-Step Differentiation — 1 Operation Per Step, ZERO Joining)",
+    studentPrompt: "Differentiate f(x) = 3x^4 - 5x^2 + 6/x - 8",
+    blueprint: {
+      title: "Step-by-Step Differentiation (Power Rule)",
+      layout: "single",
+      steps: [
+        {
+          stepNumber: 1,
+          label: "Write the given function and Power Rule",
+          narrationGuide:
+            "We want to differentiate f of x equals 3x to the fourth minus 5x squared plus 6 over x minus 8. Our main tool is the Power Rule: bring the exponent down in front and subtract 1 from the exponent. First, let's get every term into clean x-to-a-power form.",
+          blocks: [
+            { type: "equation", col: "header", text: "f(x) = 3x^4 - 5x^2 + 6/x - 8", color: "white" },
+            { type: "note", col: "note", text: "d/dx[x^n] = n·x^{n-1}", color: "cyan", boxed: true },
+          ],
+        },
+        {
+          stepNumber: 2,
+          label: "Rewrite 6/x using a negative exponent",
+          narrationGuide:
+            "Before taking any derivative, rewrite 6 over x as 6 times x to the negative 1 so every term is ready for the Power Rule. Notice we have not differentiated yet — this is still f of x.",
+          blocks: [
+            { type: "equation", col: "center", text: "f(x) = 3x^4 - 5x^2 + 6x^{-1} - 8", color: "white" },
+            { type: "note", col: "note", text: "1/x = x^{-1}", color: "yellow", boxed: false },
+          ],
+        },
+        {
+          stepNumber: 3,
+          label: "Apply Power Rule to every term",
+          narrationGuide:
+            "Now apply the Power Rule to each term one by one without doing mental multiplication yet. For 3x to the fourth, bring down 4 and subtract 1 from 4. For minus 5x squared, bring down 2 and subtract 1 from 2. For 6x to the negative 1, bring down negative 1 and subtract 1 from negative 1. And the derivative of the constant 8 is 0.",
+          blocks: [
+            {
+              type: "equation",
+              col: "center",
+              text: "f'(x) = 3(4)x^{4-1} - 5(2)x^{2-1} + 6(-1)x^{-1-1} - 0",
+              color: "white",
+            },
+            { type: "note", col: "note", text: "d/dx[8] = 0", color: "yellow", boxed: false },
+          ],
+        },
+        {
+          stepNumber: 4,
+          label: "Simplify each exponent",
+          narrationGuide:
+            "Let's simplify the exponents carefully: 4 minus 1 is 3; 2 minus 1 is 1; and negative 1 minus 1 is negative 2. Drop the minus 0 at the end.",
+          blocks: [
+            {
+              type: "equation",
+              col: "center",
+              text: "f'(x) = 3(4)x^3 - 5(2)x^1 + 6(-1)x^{-2}",
+              color: "white",
+            },
+          ],
+        },
+        {
+          stepNumber: 5,
+          label: "Multiply the coefficients",
+          narrationGuide:
+            "Now multiply every coefficient: 3 times 4 is 12x cubed; minus 5 times 2 is minus 10x; and plus 6 times negative 1 is minus 6x to the negative 2.",
+          blocks: [
+            {
+              type: "equation",
+              col: "center",
+              text: "f'(x) = 12x^3 - 10x - 6x^{-2}",
+              color: "white",
+            },
+          ],
+        },
+        {
+          stepNumber: 6,
+          label: "Rewrite with positive exponents",
+          narrationGuide:
+            "Finally, move x to the negative 2 down into the denominator as x squared so our final answer has only positive exponents: f prime of x equals 12x cubed minus 10x minus 6 over x squared.",
+          blocks: [
+            {
+              type: "answer",
+              col: "center",
+              text: "f'(x) = 12x^3 - 10x - 6/x^2",
+              boxColor: "red",
+            },
+            { type: "note", col: "note", text: "x^{-2} = 1/x^2", color: "yellow", boxed: false },
           ],
         },
       ],
@@ -315,6 +404,48 @@ export function formatGoldStandardTemplatesForPrompt(): string {
   ).join("\n\n");
 
   return `\n\n${UNIVERSAL_CLASS_ARC}\n\nGOLD-STANDARD WORKED EXAMPLES (MIRROR THIS EXACT GRANULARITY, VISUAL DISCIPLINE, AND PLAY-BY-PLAY VOICE DEPTH FOR ANY TOPIC):\n\n${examplesBlock}`;
+}
+
+/**
+ * Selects the leanest, most relevant few-shot examples for a request:
+ * - If the student's prompt matches our verified Calculus I library, sends ONLY the universal arc
+ *   + up to 2 matched Calculus I blueprints (cuts ~3,500 redundant tokens and speeds up planning!).
+ * - Otherwise sends the generic gold-standard examples.
+ */
+export function formatTemplatesForRequest(
+  prompt: string,
+  hasImage = false
+): {
+  promptSection: string;
+  matchedTitles: string[];
+} {
+  let matched = matchCalc1Lessons(prompt, 2);
+
+  if (matched.length === 0 && hasImage) {
+    const fallbackIds = ["calc1-limit-factoring", "calc1-quotient-rule"];
+    matched = fallbackIds
+      .map((id) => getCalc1LessonById(id))
+      .filter((l): l is NonNullable<typeof l> => Boolean(l));
+  }
+
+  if (matched.length > 0) {
+    const examplesBlock = matched
+      .map(
+        (lesson, idx) =>
+          `MATCHED CALCULUS I BLUEPRINT ${idx + 1} (${lesson.title}):\nWorked problem: "${lesson.problem}"\nVerified JSON:\n${JSON.stringify(lesson.blueprint)}`
+      )
+      .join("\n\n");
+
+    return {
+      matchedTitles: matched.map((l) => l.title),
+      promptSection: `\n\n${UNIVERSAL_CLASS_ARC}\n\nTOPIC-MATCHED VERIFIED CALCULUS I BLUEPRINTS (FOLLOW THIS EXACT ATOMIC 1-OPERATION-PER-STEP GRANULARITY, CYAN RULE BOXES, AND VISUAL BLOCK VOCABULARY):\n\n${examplesBlock}`,
+    };
+  }
+
+  return {
+    matchedTitles: [],
+    promptSection: formatGoldStandardTemplatesForPrompt(),
+  };
 }
 
 /**

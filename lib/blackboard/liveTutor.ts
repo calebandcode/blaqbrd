@@ -463,6 +463,7 @@ export class GeminiLiveTutor {
   private shownBlueprintSteps = new Set<number>();
   private blueprintResumeTimer: ReturnType<typeof setTimeout> | null = null;
   private lastNudgedStep = 0;
+  private stepShownInCurrentTurn = false;
   private prefs: TutorPreferences = DEFAULT_TUTOR_PREFS;
   private resumptionHandle: string | null = null;
   private reconnecting = false;
@@ -481,8 +482,16 @@ export class GeminiLiveTutor {
   }
 
   private syncMicGate() {
-    // Always hold the mic while the teacher is actively speaking so she's never abruptly cut off mid-sentence
-    const gated = this.userMicMuted || this.aiSpeaking;
+    // Hold the mic while the teacher is speaking OR while stepping through a blueprint lesson
+    // (unless the student explicitly raises their hand). Otherwise room noise/echo in the short
+    // gap between steps triggers false Gemini Live `interrupted` events that cut off her voice!
+    const blueprintInProgress =
+      Boolean(this.blueprint) &&
+      this.shownBlueprintSteps.size < (this.blueprint?.steps.length ?? 0);
+    const gated =
+      this.userMicMuted ||
+      this.aiSpeaking ||
+      (blueprintInProgress && !this.handRaised);
     this.recorder.setMuted(gated);
   }
 
@@ -528,8 +537,11 @@ export class GeminiLiveTutor {
       return;
     }
 
-    // Stall-recovery guard: if Gemini Live emits turnComplete mid-lesson without advancing
-    // (and the student hasn't raised their hand), deterministically advance after a short grace period.
+    this.stepShownInCurrentTurn = false;
+
+    // Deterministic step-by-step driver: once Gemini Live finishes speaking the current step
+    // (and the student hasn't raised their hand), advance to the next blueprint step cleanly
+    // one step at a time so steps are NEVER batched or rushed together.
     if (
       this.session &&
       !this.closed &&
@@ -563,6 +575,7 @@ export class GeminiLiveTutor {
               return;
             }
             this.lastNudgedStep = nextStepNum;
+            this.stepShownInCurrentTurn = true;
             const isFirstStep = this.shownBlueprintSteps.size === 0;
             this.shownBlueprintSteps.add(nextStepNum);
             if (this.activePlan) {
@@ -573,7 +586,7 @@ export class GeminiLiveTutor {
               this.callbacks.onLessonPlan?.({ ...this.activePlan });
             }
             // Deterministically draw the next blueprint step directly instead of waiting
-            // on a tool round-trip that Gemini Live might ignore after turnComplete.
+            // on a tool round-trip that Gemini Live might ignore or batch.
             this.callbacks.onDrawBlocks(
               nextStep.blocks,
               isFirstStep ? this.blueprint.layout : undefined,
@@ -583,12 +596,12 @@ export class GeminiLiveTutor {
             const boardPreview = summarizeBlocksForVoice(nextStep.blocks);
             const nextHint =
               nextStepNum < totalSteps
-                ? `When you finish explaining Step ${nextStepNum} completely, call show_planned_step({ stepNumber: ${nextStepNum + 1} }).`
+                ? `Do NOT call show_planned_step again in this turn — finish teaching Step ${nextStepNum} thoroughly aloud and end your turn; Step ${nextStepNum + 1} will appear automatically right after.`
                 : `This is the final step. Deliver the full final explanation and quick check clearly, then briefly invite the student to raise their hand, circle anything on the board, or ask for a practice problem.`;
             this.sendText(
-              `Step ${nextStepNum} of ${totalSteps} ("${nextStep.label}") is now drawn on the blackboard: ${boardPreview}. Do NOT call show_planned_step(${nextStepNum}) again. Teach Step ${nextStepNum} thoroughly aloud now in your consistent, warm teacher voice: ${nextStep.narrationGuide} ${nextHint}`
+              `Step ${nextStepNum} of ${totalSteps} ("${nextStep.label}") is now drawn on the blackboard: ${boardPreview}. Teach Step ${nextStepNum} thoroughly aloud now in your consistent, warm teacher voice: ${nextStep.narrationGuide} ${nextHint}`
             );
-          }, 700);
+          }, 450);
         }
       } else if (this.activePlan) {
         // Freehand fallback stall-recovery when no pre-built blueprint is active
@@ -805,6 +818,7 @@ INSTRUCTIONS:
     this.shownBlueprintSteps.clear();
     this.clearBlueprintResumeTimer();
     this.lastNudgedStep = 0;
+    this.stepShownInCurrentTurn = false;
     this.prefs = prefs ?? DEFAULT_TUTOR_PREFS;
     this.callbacks.onStateChange("connecting");
 
@@ -843,6 +857,7 @@ INSTRUCTIONS:
       if (blueprint && blueprint.steps.length > 0) {
         this.blueprint = blueprint;
         this.shownBlueprintSteps.clear();
+        this.syncMicGate();
         this.activePlan = {
           title: blueprint.title,
           steps: blueprint.steps.map((s) => s.label),
@@ -851,6 +866,12 @@ INSTRUCTIONS:
         this.callbacks.onLessonPlan?.({ ...this.activePlan });
 
         const openingTurn = this.buildBlueprintOpeningPrompt(blueprint, initialPrompt);
+        console.groupCollapsed(
+          `[liveTutor] Blueprint active → "${blueprint.title}" (${blueprint.steps.length} steps)`
+        );
+        console.log("Opening prompt sent to Gemini Live:\n" + openingTurn);
+        console.log("Steps:", blueprint.steps);
+        console.groupEnd();
         if (initialImageJpeg) {
           this.sendBoardSnapshot(initialImageJpeg, openingTurn);
         } else {
@@ -858,6 +879,11 @@ INSTRUCTIONS:
         }
         return;
       }
+
+      console.warn(
+        "[liveTutor] NO BLUEPRINT — Gemini Live is running FREEHAND (draw_on_blackboard) for:",
+        initialPrompt?.trim() || "(photo/voice only)"
+      );
 
       // Fallback / voice-only / practice mode: send the student's prompt or photo directly
       if (initialImageJpeg) {
@@ -903,8 +929,16 @@ INSTRUCTIONS:
         this.player.clear();
         this.aiTranscriptBuffer = "";
         this.aiTurnActive = false;
-        this.setAiSpeaking(false);
-        this.callbacks.onInterrupted?.();
+        // Only cancel pending blackboard strokes when the student explicitly raised their hand.
+        // If a stray server `interrupted` event fires mid-blueprint (e.g. mic echo or turn handoff),
+        // call finishAiSpeaking() so the deterministic step advancer resumes cleanly on the next step
+        // instead of freezing the lesson!
+        if (this.handRaised) {
+          this.setAiSpeaking(false);
+          this.callbacks.onInterrupted?.();
+        } else {
+          this.finishAiSpeaking();
+        }
       }
 
       // Process ALL parts in each event (audio + any other parts)
@@ -979,8 +1013,32 @@ INSTRUCTIONS:
             };
           }
 
+          // Hard 1-step-per-turn lock: NEVER let Gemini Live batch multiple steps together
+          if (this.stepShownInCurrentTurn) {
+            return {
+              id: call.id,
+              name: call.name,
+              response: {
+                result: `HOLD: A step is already being taught in this turn. Finish explaining the current step completely aloud first and end your turn — Step ${stepNum} will appear automatically right after.`,
+              },
+            };
+          }
+
+          // Hard sequential lock: NEVER skip ahead out of order
+          const expectedStep = this.shownBlueprintSteps.size + 1;
+          if (stepNum !== expectedStep) {
+            return {
+              id: call.id,
+              name: call.name,
+              response: {
+                result: `Out of order: show Step ${expectedStep} next instead of Step ${stepNum}. Never skip steps.`,
+              },
+            };
+          }
+
           const isFirstStep = this.shownBlueprintSteps.size === 0;
           this.shownBlueprintSteps.add(stepNum);
+          this.stepShownInCurrentTurn = true;
 
           if (this.activePlan) {
             this.activePlan = {
@@ -1005,7 +1063,7 @@ INSTRUCTIONS:
           const boardPreview = summarizeBlocksForVoice(step.blocks);
           const nextInstruction =
             stepNum < totalSteps
-              ? `Cover every single point in that walkthrough aloud (the WHY, each number and sign play-by-play, and what the new line gives) — do NOT compress it into one sentence. Once you have finished explaining Step ${stepNum} completely, call show_planned_step({ stepNumber: ${stepNum + 1} }).`
+              ? `Cover every single point in that walkthrough aloud (the WHY, each number and sign play-by-play, and what the new line gives) — do NOT compress it into one sentence. Do NOT call show_planned_step again in this turn; once you finish explaining Step ${stepNum} and end your turn, Step ${stepNum + 1} will appear automatically.`
               : `This is the final step. Deliver the full final explanation and quick check clearly, then briefly invite the student to raise their hand, circle anything on the board, or ask for a practice problem.`;
 
           return {
@@ -1253,6 +1311,7 @@ INSTRUCTIONS:
     this.shownBlueprintSteps.clear();
     this.clearBlueprintResumeTimer();
     this.lastNudgedStep = 0;
+    this.stepShownInCurrentTurn = false;
     this.clearBlueprintResumeTimer();
     this.lastNudgedStep = 0;
     this.callbacks.onLessonPlan?.(null);

@@ -5,6 +5,7 @@ import {
   WorksheetNotebook,
   WorksheetProblem,
   saveNotebooks,
+  withBuiltInCourseNotebooks,
 } from "./notebooks";
 import { SavedLesson, replaceSavedLessons } from "./savedLessons";
 import {
@@ -106,8 +107,12 @@ export async function syncFromCloud(
         ? (row.problems as WorksheetProblem[])
         : [],
     }));
-    // Keep the helpful demo folder if the user has no cloud notebooks yet
-    saveNotebooks(cloudNotebooks.length > 0 ? cloudNotebooks : DEMO_NOTEBOOKS);
+    // Keep the built-in Calculus I verified folder alongside cloud notebooks (unless dismissed)
+    saveNotebooks(
+      cloudNotebooks.length > 0
+        ? withBuiltInCourseNotebooks(cloudNotebooks)
+        : DEMO_NOTEBOOKS
+    );
   }
 
   if (!lessonRes.error && Array.isArray(lessonRes.data)) {
