@@ -97,9 +97,7 @@ export async function POST(req: NextRequest) {
     const apiKey =
       process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ||
       process.env.GEMINI_API_KEY?.trim();
-    const groqApiKey =
-      process.env.GROQ_API_KEY?.trim() ||
-      process.env.GRO_API_KEY?.trim();
+    const groqApiKey = process.env.GROQ_API_KEY?.trim();
     if (!apiKey && !groqApiKey) {
       return NextResponse.json({ blueprint: null });
     }
